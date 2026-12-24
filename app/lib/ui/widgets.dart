@@ -250,6 +250,8 @@ class TxnTile extends StatelessWidget {
     final store = StoreScope.of(context);
     final needsNote = t.isPayment && t.isDebit && !t.tagged;
     final from = store.account(t.accountId)?.name;
+    // Inside an account's own screen its name would repeat on every row.
+    final shownFrom = viewingAccount != null && viewingAccount == t.accountId ? null : from;
     final String title, sub;
     final IconData icon;
     final Color mark, amountColor;
@@ -274,7 +276,7 @@ class TxnTile extends StatelessWidget {
         if (needsNote) 'Needs a note',
         if (t.isIncome && t.note != null) ?t.counterparty,
         ?who,
-        ?from,
+        ?shownFrom,
         ?via,
         relTime(t.at),
       ].join(' · ');

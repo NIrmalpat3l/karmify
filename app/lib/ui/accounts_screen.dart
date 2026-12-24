@@ -203,7 +203,7 @@ class _AccountRow extends StatelessWidget {
     final card = account.kind == AccountKind.card;
     final (label, color) = card
         ? (balance < 0 ? ('due', K.coral) : ('no dues', K.muted))
-        : (balance < 0 ? ('overdrawn', K.coral) : (account.kind.label, K.muted));
+        : (balance < 0 ? ('overdrawn', K.coral) : ('', K.muted));
     return Pressable(
       onTap: () => Navigator.push(context, AccountScreen.route(account.id!)),
       semanticLabel: '${account.label}, ${inr(balance)}',
@@ -225,7 +225,7 @@ class _AccountRow extends StatelessWidget {
               duration: const Duration(milliseconds: 250),
               child: Text('${balance < 0 ? '−' : ''}${inr(balance)}', key: ValueKey(balance), style: mono(15, color: balance < 0 ? K.coral : K.text)),
             ),
-            Text(label, style: body(11, color: color)),
+            if (label.isNotEmpty) Text(label, style: body(11, color: color)),
           ]),
           const SizedBox(width: 4),
           const Icon(Icons.chevron_right_rounded, size: 18, color: K.faint),
@@ -429,6 +429,7 @@ InputDecoration _dec(String hint) => InputDecoration(
 Future<T?> _sheet<T>(BuildContext context, Widget child) => showModalBottomSheet<T>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: K.surface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (c) => Padding(
