@@ -96,3 +96,44 @@ ParsedNote parseNote(String note, Paise total) {
 /// "rahul" -> "Rahul"
 String displayName(String key) =>
     key == meKey ? 'You' : (key.isEmpty ? key : key[0].toUpperCase() + key.substring(1));
+
+/// A note taken apart for editing: what it was for, who was in, and any
+/// exact amounts.
+class SplitDraft {
+  final String description; // as typed, may be empty
+  final List<String> people; // keys in order, including "me" when listed
+  final Map<String, Paise> fixed;
+  const SplitDraft(this.description, this.people, this.fixed);
+}
+
+SplitDraft draftFromNote(String note) {
+  final at = note.indexOf('###');
+  if (at < 0) return SplitDraft(note.trim(), const [], const {});
+  final people = <String>[];
+  final fixed = <String, Paise>{};
+  for (final t in note.substring(at + 3).toLowerCase().split(RegExp(r'[\s,]+'))) {
+    final parts = t.split(':');
+    final key = parts[0].replaceAll(RegExp(r'[^a-z0-9_.\-]'), '');
+    if (key.isEmpty || people.contains(key)) continue;
+    people.add(key);
+    if (parts.length > 1) {
+      final p = parseRupees(parts[1]);
+      if (p != null) fixed[key] = p;
+    }
+  }
+  return SplitDraft(note.substring(0, at).trim(), people, fixed);
+}
+
+/// Builds the stored note back from a draft. Just you (or nobody) means a
+/// personal payment with no `###` part.
+String noteFromDraft(String description, List<String> people, Map<String, Paise> fixed) {
+  final desc = description.trim();
+  if (people.isEmpty || (people.length == 1 && people.first == meKey && fixed.isEmpty)) return desc;
+  String amount(Paise p) => p % 100 == 0 ? '${p ~/ 100}' : (p / 100).toStringAsFixed(2);
+  final tokens = [for (final k in people) fixed.containsKey(k) ? '$k:${amount(fixed[k]!)}' : k];
+  return '${desc.isEmpty ? '' : '$desc '}### ${tokens.join(' ')}';
+}
+
+/// "Rahul Kumar" -> "rahul.kumar", usable after `###`.
+String keyFromName(String name) =>
+    name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '.').replaceAll(RegExp(r'[^a-z0-9_.\-]'), '');
