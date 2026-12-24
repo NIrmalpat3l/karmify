@@ -1,0 +1,14 @@
+{
+  // Flutter project: the Dart/Flutter extensions do the work. Stop the Java
+  // extension from importing android/ as a Gradle project, which uses a lot
+  // of memory and crashed VS Code.
+  "java.import.gradle.enabled": false,
+  "java.import.maven.enabled": false,
+  "java.autobuild.enabled": false,
+  "java.configuration.updateBuildConfiguration": "disabled",
+  "files.watcherExclude": {
+    "**/build/**": true,
+    "**/.dart_tool/**": true,
+    "**/android/.gradle/**": true
+  }
+}

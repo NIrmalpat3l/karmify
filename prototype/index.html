@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Karmify — prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Inter+Tight:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main class="stage">
+  <aside class="notes">
+    <div class="brand">karmify<span>.</span></div>
+    <p class="tagline">Every rupee finds its way back.</p>
+    <p class="lede">Every UPI payment stored once. What you fronted for hostel mates becomes what they owe you, automatically.</p>
+    <h2>Try this</h2>
+    <ol>
+      <li>Tap the <b>lime scan button</b>. Edit the note, e.g. <code>chai ### me rahul:20 amit</code>. Splits update live.</li>
+      <li>Pick an app and pay. The success screen shows who owes what.</li>
+      <li>On Home, <b>Tag it</b> handles a payment caught from bank SMS that has no note yet.</li>
+      <li><b>People</b>: settle up or remind.</li>
+      <li><b>Sources</b>: what the app listens to.</li>
+    </ol>
+    <button class="reset" id="reset">Reset demo</button>
+  </aside>
+  <div class="phone-wrap" id="wrap">
+    <div class="phone"><div id="app" class="screen"></div></div>
+  </div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

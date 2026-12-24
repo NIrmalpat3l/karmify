@@ -1,0 +1,15 @@
+# VS Code extension runtime files (local paths, not part of the project)
+.github/modernize/
+
+# Build output and caches
+app/build/
+app/.dart_tool/
+**/.gradle/
+**/local.properties
+*.log
+*.iml
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db

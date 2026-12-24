@@ -1,0 +1,306 @@
+import 'package:flutter/material.dart';
+
+import '../core/money.dart';
+import '../core/note_parser.dart';
+import '../data/models.dart';
+import '../data/store.dart';
+import 'theme.dart';
+
+/// Gives screens access to the store and rebuilds them when it changes.
+class StoreScope extends InheritedNotifier<Store> {
+  const StoreScope({super.key, required Store store, required super.child}) : super(notifier: store);
+  static Store of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<StoreScope>()!.notifier!;
+  static Store read(BuildContext context) => context.getInheritedWidgetOfExactType<StoreScope>()!.notifier!;
+}
+
+bool reduceMotion(BuildContext context) => MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+/// Fades and slides its child up once, after [delay].
+class Rise extends StatefulWidget {
+  const Rise({super.key, required this.child, this.delay = Duration.zero});
+  final Widget child;
+  final Duration delay;
+  @override
+  State<Rise> createState() => _RiseState();
+}
+
+class _RiseState extends State<Rise> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 550));
+  late final _a = CurvedAnimation(parent: _c, curve: const Cubic(.2, .8, .2, 1));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (reduceMotion(context)) {
+      _c.value = 1;
+    } else if (!_c.isAnimating && _c.value == 0) {
+      Future.delayed(widget.delay, () {
+        if (mounted) _c.forward();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: _a,
+        child: widget.child,
+        builder: (_, child) => Opacity(
+          opacity: _a.value,
+          child: Transform.translate(offset: Offset(0, 14 * (1 - _a.value)), child: child),
+        ),
+      );
+}
+
+Duration stagger(int i, {int baseMs = 0, int stepMs = 50}) => Duration(milliseconds: baseMs + i * stepMs);
+
+/// Shrinks slightly while pressed.
+class Pressable extends StatefulWidget {
+  const Pressable({super.key, required this.child, required this.onTap, this.semanticLabel});
+  final Widget child;
+  final VoidCallback? onTap;
+  final String? semanticLabel;
+  @override
+  State<Pressable> createState() => _PressableState();
+}
+
+class _PressableState extends State<Pressable> {
+  bool _down = false;
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        enabled: widget.onTap != null,
+        label: widget.semanticLabel,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: widget.onTap == null ? null : (_) => setState(() => _down = true),
+          onTapCancel: () => setState(() => _down = false),
+          onTapUp: (_) => setState(() => _down = false),
+          onTap: widget.onTap,
+          child: AnimatedScale(
+            scale: _down ? 0.96 : 1,
+            duration: const Duration(milliseconds: 120),
+            child: AnimatedOpacity(
+              opacity: widget.onTap == null ? 0.4 : 1,
+              duration: const Duration(milliseconds: 150),
+              child: widget.child,
+            ),
+          ),
+        ),
+      );
+}
+
+enum PillStyle { lime, light, ghost }
+
+class Pill extends StatelessWidget {
+  const Pill(this.label, {super.key, required this.onTap, this.style = PillStyle.light, this.height = 44, this.icon, this.expand = false});
+  final String label;
+  final VoidCallback? onTap;
+  final PillStyle style;
+  final double height;
+  final IconData? icon;
+  final bool expand;
+
+  @override
+  Widget build(BuildContext context) {
+    final (bg, fg, border) = switch (style) {
+      PillStyle.lime => (K.lime, K.bg, K.lime),
+      PillStyle.light => (K.text, K.bg, K.text),
+      PillStyle.ghost => (Colors.transparent, K.text, K.line2),
+    };
+    final content = Row(
+      mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Flexible(
+          child: Text(label,
+              overflow: TextOverflow.ellipsis,
+              style: body(height >= 56 ? 16 : 14, weight: FontWeight.w700, color: fg)),
+        ),
+        if (icon != null) ...[const SizedBox(width: 8), Icon(icon, size: 18, color: fg)],
+      ],
+    );
+    return Pressable(
+      onTap: onTap,
+      child: Container(
+        height: height,
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(height / 2),
+          border: Border.all(color: border),
+        ),
+        child: content,
+      ),
+    );
+  }
+}
+
+class KCard extends StatelessWidget {
+  const KCard({super.key, required this.child, this.padding = const EdgeInsets.all(16), this.radius = 22, this.color = K.surface});
+  final Widget child;
+  final EdgeInsets padding;
+  final double radius;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(color: K.line),
+        ),
+        child: child,
+      );
+}
+
+class Avatar extends StatelessWidget {
+  const Avatar(this.person, {super.key, this.size = 44});
+  final Person person;
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    final isMe = person.key == meKey;
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: isMe ? K.text : K.avatar(person.color), shape: BoxShape.circle),
+      child: Text(
+        person.name.isEmpty ? '?' : person.name[0].toUpperCase(),
+        style: display(size * 0.42, color: K.bg),
+      ),
+    );
+  }
+}
+
+class SectionLabel extends StatelessWidget {
+  const SectionLabel(this.text, {super.key});
+  final String text;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(left: 4, bottom: 8),
+        child: Text(text.toUpperCase(), style: body(12, weight: FontWeight.w600, color: K.muted).copyWith(letterSpacing: 0.8)),
+      );
+}
+
+class BlinkDot extends StatefulWidget {
+  const BlinkDot({super.key, this.color = K.coral});
+  final Color color;
+  @override
+  State<BlinkDot> createState() => _BlinkDotState();
+}
+
+class _BlinkDotState extends State<BlinkDot> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600));
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (reduceMotion(context)) {
+      _c.stop();
+      _c.value = 0;
+    } else if (!_c.isAnimating) {
+      _c.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: _c,
+        builder: (_, __) {
+          final t = _c.value;
+          final o = 1 - 0.75 * (t < .5 ? t * 2 : (1 - t) * 2);
+          return Container(width: 6, height: 6, decoration: BoxDecoration(color: widget.color.withValues(alpha: o), shape: BoxShape.circle));
+        },
+      );
+}
+
+String relTime(DateTime t) {
+  final d = DateTime.now().difference(t);
+  if (d.inMinutes < 1) return 'now';
+  if (d.inMinutes < 60) return '${d.inMinutes}m';
+  if (d.inHours < 24) return '${d.inHours}h';
+  if (d.inDays == 1) return 'yesterday';
+  if (d.inDays < 7) return const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][t.weekday - 1];
+  return '${t.day} ${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][t.month - 1]}';
+}
+
+/// One row in a list of payments.
+class TxnTile extends StatelessWidget {
+  const TxnTile(this.t, {super.key, this.onTap});
+  final Txn t;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = StoreScope.of(context);
+    final parsed = t.tagged ? parseNote(t.note!, t.amount) : null;
+    final title = parsed?.description ?? t.party;
+    final who = parsed == null || parsed.personal
+        ? null
+        : parsed.shares.map((s) => s.person == meKey ? 'You' : store.person(s.person).name).join(', ');
+    final where = t.via ?? (t.bank != null ? '${t.bank}${t.account != null ? ' ••${t.account}' : ''}' : null);
+    final sub = [
+      if (!t.tagged && t.isDebit) 'Needs a note',
+      ?who,
+      ?where,
+      relTime(t.at),
+    ].join(' · ');
+    final back = t.isDebit && t.tagged ? t.amount - t.myShare : 0;
+    final mark = t.isDebit ? (t.tagged ? K.lime : K.coral) : K.blue;
+
+    return Pressable(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: K.row))),
+        child: Row(children: [
+          Container(
+            width: 42,
+            height: 42,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: K.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: K.line)),
+            child: Icon(
+              t.isDebit ? (t.tagged ? Icons.call_split_rounded : Icons.sms_outlined) : Icons.south_west_rounded,
+              size: 18,
+              color: mark,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(15, weight: FontWeight.w600)),
+              const SizedBox(height: 2),
+              Text(sub, maxLines: 2, overflow: TextOverflow.ellipsis, style: body(12, color: !t.tagged && t.isDebit ? K.coral : K.muted)),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Text('${t.isDebit ? '−' : '+'}${inr(t.amount)}', style: mono(14, color: t.isDebit ? K.text : K.blue)),
+            if (back > 0) ...[
+              const SizedBox(height: 2),
+              Text('+${inr(back)} back', style: body(12, color: K.lime)),
+            ],
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+void toast(BuildContext context, String msg) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(milliseconds: 2400)));
+}

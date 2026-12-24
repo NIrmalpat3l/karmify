@@ -1,0 +1,157 @@
+import '../core/money.dart';
+
+/// One movement of money in or out of your accounts.
+class Txn {
+  final int? id;
+  final DateTime at;
+  final Paise amount;
+  final bool isDebit;
+  final String source; // 'sms' | 'app' | 'manual'
+  final String? bank;
+  final String? account;
+  final String? vpa;
+  final String? counterparty;
+  final String? reference;
+  final String? note; // raw note, e.g. "dinner ### me rahul". null = untagged
+  final String? via; // UPI app used, when known
+  final int? smsId;
+  final Paise myShare;
+
+  const Txn({
+    this.id,
+    required this.at,
+    required this.amount,
+    required this.isDebit,
+    required this.source,
+    this.bank,
+    this.account,
+    this.vpa,
+    this.counterparty,
+    this.reference,
+    this.note,
+    this.via,
+    this.smsId,
+    this.myShare = 0,
+  });
+
+  bool get tagged => note != null;
+
+  /// Who you paid or who paid you, as best we know.
+  String get party => counterparty ?? vpa ?? (isDebit ? 'Payment' : 'Received');
+
+  Map<String, Object?> toRow() => {
+        'id': id,
+        'at': at.millisecondsSinceEpoch,
+        'amount': amount,
+        'debit': isDebit ? 1 : 0,
+        'source': source,
+        'bank': bank,
+        'account': account,
+        'vpa': vpa,
+        'counterparty': counterparty,
+        'reference': reference,
+        'note': note,
+        'via': via,
+        'sms_id': smsId,
+        'my_share': myShare,
+      };
+
+  static Txn fromRow(Map<String, Object?> r) => Txn(
+        id: r['id'] as int?,
+        at: DateTime.fromMillisecondsSinceEpoch(r['at'] as int),
+        amount: r['amount'] as int,
+        isDebit: (r['debit'] as int) == 1,
+        source: r['source'] as String,
+        bank: r['bank'] as String?,
+        account: r['account'] as String?,
+        vpa: r['vpa'] as String?,
+        counterparty: r['counterparty'] as String?,
+        reference: r['reference'] as String?,
+        note: r['note'] as String?,
+        via: r['via'] as String?,
+        smsId: r['sms_id'] as int?,
+        myShare: (r['my_share'] as int?) ?? 0,
+      );
+
+  Txn copyWith({String? note, Paise? myShare, String? via, String? counterparty, String? vpa}) => Txn(
+        id: id,
+        at: at,
+        amount: amount,
+        isDebit: isDebit,
+        source: source,
+        bank: bank,
+        account: account,
+        vpa: vpa ?? this.vpa,
+        counterparty: counterparty ?? this.counterparty,
+        reference: reference,
+        note: note ?? this.note,
+        via: via ?? this.via,
+        smsId: smsId,
+        myShare: myShare ?? this.myShare,
+      );
+}
+
+class Person {
+  final String key; // lower-case, as typed after ###
+  final String name;
+  final String? vpa;
+  final int color; // index into the avatar palette
+  const Person(this.key, this.name, {this.vpa, this.color = 0});
+
+  Map<String, Object?> toRow() => {'key': key, 'name': name, 'vpa': vpa, 'color': color};
+  static Person fromRow(Map<String, Object?> r) =>
+      Person(r['key'] as String, r['name'] as String, vpa: r['vpa'] as String?, color: (r['color'] as int?) ?? 0);
+
+  Person copyWith({String? name, String? vpa}) => Person(key, name ?? this.name, vpa: vpa ?? this.vpa, color: color);
+}
+
+/// A change to what someone owes you. Positive: they owe you more.
+/// A person's balance is the sum of their entries.
+class Entry {
+  final int? id;
+  final String person;
+  final Paise amount;
+  final int? txnId;
+  final String kind; // 'split' | 'settle' | 'received' | 'they_paid'
+  final DateTime at;
+  final String? memo;
+  const Entry({this.id, required this.person, required this.amount, this.txnId, required this.kind, required this.at, this.memo});
+
+  Map<String, Object?> toRow() => {
+        'id': id,
+        'person': person,
+        'amount': amount,
+        'txn_id': txnId,
+        'kind': kind,
+        'at': at.millisecondsSinceEpoch,
+        'memo': memo,
+      };
+  static Entry fromRow(Map<String, Object?> r) => Entry(
+        id: r['id'] as int?,
+        person: r['person'] as String,
+        amount: r['amount'] as int,
+        txnId: r['txn_id'] as int?,
+        kind: r['kind'] as String,
+        at: DateTime.fromMillisecondsSinceEpoch(r['at'] as int),
+        memo: r['memo'] as String?,
+      );
+}
+
+/// A payment started from Karmify and handed to a UPI app. When the bank SMS
+/// for it arrives, the note is attached to that transaction automatically.
+class PendingPayment {
+  final Paise amount;
+  final String note;
+  final String payee;
+  final String vpa;
+  final DateTime startedAt;
+  final String? via; // UPI app label
+  const PendingPayment(this.amount, this.note, this.payee, this.vpa, this.startedAt, {this.via});
+
+  Map<String, Object?> toJson() =>
+      {'amount': amount, 'note': note, 'payee': payee, 'vpa': vpa, 'at': startedAt.millisecondsSinceEpoch, 'via': via};
+  static PendingPayment fromJson(Map<String, dynamic> j) => PendingPayment(
+      j['amount'] as int, j['note'] as String, j['payee'] as String, j['vpa'] as String,
+      DateTime.fromMillisecondsSinceEpoch(j['at'] as int),
+      via: j['via'] as String?);
+}
