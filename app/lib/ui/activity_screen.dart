@@ -33,6 +33,7 @@ class MonthSwitcher extends StatelessWidget {
         child: AnimatedSwitcher(
           duration: const Duration(milliseconds: 220),
           transitionBuilder: (c, a) => FadeTransition(opacity: a, child: c),
+          layoutBuilder: (current, previous) => Stack(alignment: Alignment.centerLeft, children: [...previous, ?current]),
           child: Column(
             key: ValueKey(month),
             crossAxisAlignment: CrossAxisAlignment.start,
