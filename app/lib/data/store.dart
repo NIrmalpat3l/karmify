@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/ledger.dart';
 import '../core/money.dart';
 import '../core/note_parser.dart';
 import '../platform/upi.dart';
@@ -20,6 +21,8 @@ class Store extends ChangeNotifier {
   List<Txn> txns = const [];
   List<Person> peopleList = const [];
   List<Entry> entries = const [];
+  List<Account> accounts = const [];
+  int? lastAccountId; // account used for the last payment
   PendingPayment? pending;
   String? lastUpiApp; // package name of the app used last time
 
@@ -48,12 +51,112 @@ class Store extends ChangeNotifier {
   Paise get iOwe => -balances.values.where((v) => v < 0).fold(0, (a, v) => a + v);
 
   /// Payments that still need a note.
-  List<Txn> get untagged => txns.where((t) => t.isDebit && !t.tagged).toList();
+  List<Txn> get untagged => txns.where((t) => t.isPayment && t.isDebit && !t.tagged).toList();
+
+  // ---------- accounts ----------
+
+  List<Account> get activeAccounts => accounts.where((a) => !a.archived).toList();
+
+  Account? account(int? id) {
+    if (id == null) return null;
+    for (final a in accounts) {
+      if (a.id == id) return a;
+    }
+    return null;
+  }
+
+  Map<int, Paise> get accountBalance => accountBalances(accounts, txns);
+
+  /// Everything you have, minus what's due on credit cards.
+  Paise get netWorth => activeAccounts.fold(0, (sum, a) => sum + (accountBalance[a.id] ?? 0));
+
+  List<Txn> txnsFor(int accountId) => txns.where((t) => t.accountId == accountId || t.toAccountId == accountId).toList();
+
+  /// The account a new payment should start from: the last one used, or the
+  /// first one you have.
+  int? get defaultAccountId {
+    final active = activeAccounts;
+    if (active.isEmpty) return null;
+    return active.any((a) => a.id == lastAccountId) ? lastAccountId : active.first.id;
+  }
+
+  Future<int> saveAccount(Account a) async {
+    final id = await _db.saveAccount(a);
+    await _reload();
+    return id;
+  }
+
+  /// Accounts with transactions are archived (hidden, history kept); empty
+  /// ones are removed.
+  Future<bool> removeAccount(Account a) async {
+    final used = txns.any((t) => t.accountId == a.id || t.toAccountId == a.id);
+    if (used) {
+      await _db.saveAccount(Account(id: a.id, name: a.name, kind: a.kind, last4: a.last4, opening: a.opening, color: a.color, archived: true));
+    } else {
+      await _db.deleteAccount(a.id!);
+    }
+    if (lastAccountId == a.id) await _setLastAccount(null);
+    await _reload();
+    return used;
+  }
+
+  Future<void> restoreAccount(Account a) async {
+    await _db.saveAccount(Account(id: a.id, name: a.name, kind: a.kind, last4: a.last4, opening: a.opening, color: a.color));
+    await _reload();
+  }
+
+  Future<void> _setLastAccount(int? id) async {
+    lastAccountId = id;
+    await _db.setMeta('last_account', id?.toString());
+  }
+
+  Future<Txn> transfer({required int from, required int to, required Paise amount, String? note, DateTime? at}) async {
+    final t = Txn(
+      at: at ?? DateTime.now(),
+      amount: amount,
+      isDebit: true,
+      source: 'manual',
+      kind: TxnKind.transfer,
+      accountId: from,
+      toAccountId: to,
+      note: note == null || note.trim().isEmpty ? null : note.trim(),
+    );
+    final id = await _db.insertTxn(t);
+    await _reload();
+    return Txn.fromRow(t.toRow()..['id'] = id);
+  }
+
+  Future<Txn> addIncome({required int accountId, required Paise amount, String? from, String? note, DateTime? at}) async {
+    final t = Txn(
+      at: at ?? DateTime.now(),
+      amount: amount,
+      isDebit: false,
+      source: 'manual',
+      kind: TxnKind.income,
+      accountId: accountId,
+      counterparty: from == null || from.trim().isEmpty ? null : from.trim(),
+      note: note == null || note.trim().isEmpty ? null : note.trim(),
+    );
+    final id = await _db.insertTxn(t);
+    await _reload();
+    return Txn.fromRow(t.toRow()..['id'] = id);
+  }
+
+  Future<void> moveToAccount(Txn t, int? accountId) async {
+    await _db.updateTxn(t.withAccount(accountId));
+    if (accountId != null) await _setLastAccount(accountId);
+    await _reload();
+  }
+
+  Future<void> deleteTxn(Txn t) async {
+    await _db.deleteTxn(t.id!);
+    await _reload();
+  }
 
   ({Paise spent, Paise mine, Paise fronted}) monthStats(DateTime month) {
     var spent = 0, mine = 0;
     for (final t in txns) {
-      if (!t.isDebit || t.at.year != month.year || t.at.month != month.month) continue;
+      if (!t.isPayment || !t.isDebit || t.at.year != month.year || t.at.month != month.month) continue;
       spent += t.amount;
       mine += t.tagged ? t.myShare : t.amount;
     }
@@ -68,6 +171,8 @@ class Store extends ChangeNotifier {
     txns = await _db.txns();
     peopleList = await _db.people();
     entries = await _db.entries();
+    accounts = await _db.accounts();
+    lastAccountId = int.tryParse(await _db.meta('last_account') ?? '');
     final pj = await _db.meta('pending');
     pending = pj == null ? null : PendingPayment.fromJson(jsonDecode(pj) as Map<String, dynamic>);
     lastUpiApp = await _db.meta('last_upi_app');
@@ -112,7 +217,9 @@ class Store extends ChangeNotifier {
     DateTime? at,
     String source = 'manual',
     String? reference,
+    int? accountId,
   }) async {
+    if (accountId != null) await _setLastAccount(accountId);
     final t = Txn(
       at: at ?? DateTime.now(),
       amount: amount,
@@ -122,6 +229,7 @@ class Store extends ChangeNotifier {
       vpa: vpa,
       via: via,
       reference: reference,
+      accountId: accountId,
     );
     final id = await _db.insertTxn(t);
     return tag(Txn.fromRow(t.toRow()..['id'] = id), note);
@@ -139,8 +247,9 @@ class Store extends ChangeNotifier {
     required String payee,
     required String vpa,
     UpiApp? app,
+    int? accountId,
   }) async {
-    final p = PendingPayment(amount, note, payee, vpa, DateTime.now(), via: app?.label);
+    final p = PendingPayment(amount, note, payee, vpa, DateTime.now(), via: app?.label, accountId: accountId);
     await _db.setMeta('pending', jsonEncode(p.toJson()));
     if (app != null) {
       await _db.setMeta('last_upi_app', app.package);
@@ -164,6 +273,7 @@ class Store extends ChangeNotifier {
           at: p.startedAt,
           source: 'app',
           reference: r.reference,
+          accountId: accountId,
         );
         return (status: r.status, txn: t);
       case UpiStatus.cancelled:
@@ -181,7 +291,7 @@ class Store extends ChangeNotifier {
     final p = pending;
     if (p == null) return null;
     await _db.setMeta('pending', null);
-    return recordManual(amount: p.amount, note: p.note, payee: p.payee, vpa: p.vpa, via: p.via ?? 'UPI', at: p.startedAt);
+    return recordManual(amount: p.amount, note: p.note, payee: p.payee, vpa: p.vpa, via: p.via ?? 'UPI', at: p.startedAt, accountId: p.accountId);
   }
 
   Future<void> dropPending() async {
@@ -192,10 +302,23 @@ class Store extends ChangeNotifier {
 
   // ---------- people ----------
 
-  Future<void> settle(String key) async {
+  /// Clears what [key] owes (or what you owe them). With [accountId], the
+  /// money is also recorded in that account: received into it if they owed
+  /// you, paid from it if you owed them.
+  Future<void> settle(String key, {int? accountId}) async {
     final bal = balances[key] ?? 0;
     if (bal == 0) return;
-    await _db.addEntry(Entry(person: key, amount: -bal, kind: 'settle', at: DateTime.now(), memo: 'Marked settled'));
+    final now = DateTime.now();
+    int? txnId;
+    if (accountId != null) {
+      final name = person(key).name;
+      final t = bal > 0
+          ? Txn(at: now, amount: bal, isDebit: false, source: 'manual', kind: TxnKind.income, accountId: accountId, counterparty: name, note: 'Settled up')
+          // Paying back what they covered for you: it was your own spending.
+          : Txn(at: now, amount: -bal, isDebit: true, source: 'manual', accountId: accountId, counterparty: name, note: 'Paid back $name', myShare: -bal);
+      txnId = await _db.insertTxn(t);
+    }
+    await _db.addEntry(Entry(person: key, amount: -bal, kind: 'settle', at: now, txnId: txnId, memo: 'Marked settled'));
     await _reload();
   }
 
@@ -220,9 +343,15 @@ class Store extends ChangeNotifier {
     await _db.upsertPerson(const Person('priya', 'Priya', vpa: 'priya.s@okaxis', color: 2));
     await _db.upsertPerson(const Person('karan', 'Karan', vpa: 'karan@paytm', color: 3));
     peopleList = await _db.people();
-    await recordManual(amount: 160000, note: 'Pizza, Friday night ### me rahul amit karan', payee: 'Pizza Point', via: 'PayZapp', at: now.subtract(const Duration(days: 4)));
-    await recordManual(amount: 112000, note: 'D-Mart groceries ### rahul:400 amit:300', payee: 'DMart', via: 'GPay', at: now.subtract(const Duration(days: 2)));
-    await recordManual(amount: 18000, note: 'Maggi run ### me rahul karan', payee: 'Hostel canteen', via: 'PhonePe', at: now.subtract(const Duration(hours: 2)));
+    final bank = await _db.saveAccount(const Account(name: 'HDFC Savings', kind: AccountKind.bank, last4: '4321', opening: 1850000, color: 0));
+    final sbi = await _db.saveAccount(const Account(name: 'SBI', kind: AccountKind.bank, last4: '0917', opening: 420000, color: 3));
+    final cash = await _db.saveAccount(const Account(name: 'Cash', kind: AccountKind.cash, opening: 120000, color: 5));
+    accounts = await _db.accounts();
+    await addIncome(accountId: sbi, amount: 500000, from: 'Home', note: 'Monthly allowance', at: now.subtract(const Duration(days: 6)));
+    await transfer(from: bank, to: cash, amount: 200000, note: 'ATM', at: now.subtract(const Duration(days: 5)));
+    await recordManual(amount: 160000, note: 'Pizza, Friday night ### me rahul amit karan', payee: 'Pizza Point', via: 'PayZapp', accountId: bank, at: now.subtract(const Duration(days: 4)));
+    await recordManual(amount: 112000, note: 'D-Mart groceries ### rahul:400 amit:300', payee: 'DMart', via: 'GPay', accountId: sbi, at: now.subtract(const Duration(days: 2)));
+    await recordManual(amount: 18000, note: 'Maggi run ### me rahul karan', payee: 'Hostel canteen', via: 'Cash', accountId: cash, at: now.subtract(const Duration(hours: 2)));
     await theyPaid('priya', 31000, 'Auto to station');
     await _reload();
   }

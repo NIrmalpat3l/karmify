@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
+import 'accounts_screen.dart';
 import 'activity_screen.dart';
 import 'home_screen.dart';
 import 'pay_sheet.dart';
 import 'people_screen.dart';
-import 'settings_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -23,10 +23,10 @@ class _ShellState extends State<Shell> {
   @override
   Widget build(BuildContext context) {
     final screens = [
-      HomeScreen(onSeeAll: () => _go(1)),
+      HomeScreen(onSeeAll: () => _go(1), onAccounts: () => _go(3)),
       const ActivityScreen(),
       const PeopleScreen(),
-      const SettingsScreen(),
+      const AccountsScreen(),
     ];
     return Scaffold(
       body: SafeArea(bottom: false, child: KeyedSubtree(key: ValueKey(_tab), child: screens[_tab])),
@@ -61,7 +61,7 @@ class _ShellState extends State<Shell> {
                 ),
               ),
               _TabButton(icon: Icons.group_outlined, label: 'People', on: _tab == 2, onTap: () => _go(2)),
-              _TabButton(icon: Icons.tune_rounded, label: 'Settings', on: _tab == 3, onTap: () => _go(3)),
+              _TabButton(icon: Icons.account_balance_wallet_outlined, label: 'Accounts', on: _tab == 3, onTap: () => _go(3)),
             ]),
           ),
         ),

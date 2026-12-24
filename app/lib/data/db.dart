@@ -10,7 +10,9 @@ class AppDb {
 
   static Future<AppDb> open() async {
     final path = p.join(await getDatabasesPath(), 'karmify.db');
-    final db = await openDatabase(path, version: 1, onCreate: (db, _) async {
+    final db = await openDatabase(path, version: 2, onUpgrade: (db, from, _) async {
+      if (from < 2) await _addAccounts(db);
+    }, onCreate: (db, _) async {
       await db.execute('''CREATE TABLE people(
         key TEXT PRIMARY KEY, name TEXT NOT NULL, vpa TEXT, color INTEGER NOT NULL DEFAULT 0)''');
       await db.execute('''CREATE TABLE txns(
@@ -23,16 +25,44 @@ class AppDb {
         txn_id INTEGER, kind TEXT NOT NULL, at INTEGER NOT NULL, memo TEXT)''');
       await db.execute('CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT)');
       await db.execute('CREATE INDEX idx_entries_txn ON entries(txn_id)');
+      await _addAccounts(db);
     });
     return AppDb._(db);
   }
+
+  /// Version 2: accounts, and a kind for every transaction.
+  static Future<void> _addAccounts(Database db) async {
+    await db.execute('''CREATE TABLE accounts(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, kind TEXT NOT NULL, last4 TEXT,
+      opening INTEGER NOT NULL DEFAULT 0, color INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0)''');
+    await db.execute("ALTER TABLE txns ADD COLUMN kind TEXT NOT NULL DEFAULT 'payment'");
+    await db.execute('ALTER TABLE txns ADD COLUMN account_id INTEGER');
+    await db.execute('ALTER TABLE txns ADD COLUMN to_account_id INTEGER');
+    await db.execute("UPDATE txns SET kind = 'income' WHERE debit = 0");
+  }
+
+  Future<List<Account>> accounts() async => (await _db.query('accounts', orderBy: 'archived, id')).map(Account.fromRow).toList();
+
+  Future<int> saveAccount(Account a) async {
+    if (a.id == null) return _db.insert('accounts', a.toRow()..remove('id'));
+    await _db.update('accounts', a.toRow()..remove('id'), where: 'id = ?', whereArgs: [a.id]);
+    return a.id!;
+  }
+
+  Future<void> deleteAccount(int id) => _db.delete('accounts', where: 'id = ?', whereArgs: [id]);
+
+  /// Deletes a transaction and the splits that came from it.
+  Future<void> deleteTxn(int id) => _db.transaction((tx) async {
+        await tx.delete('entries', where: 'txn_id = ?', whereArgs: [id]);
+        await tx.delete('txns', where: 'id = ?', whereArgs: [id]);
+      });
 
   Future<List<Txn>> txns() async =>
       (await _db.query('txns', orderBy: 'at DESC, id DESC')).map(Txn.fromRow).toList();
   Future<List<Person>> people() async => (await _db.query('people', orderBy: 'name')).map(Person.fromRow).toList();
   Future<List<Entry>> entries() async => (await _db.query('entries', orderBy: 'at DESC')).map(Entry.fromRow).toList();
 
-  /// Returns the new id, or null when this SMS was already imported.
+  /// Returns the new id.
   Future<int?> insertTxn(Txn t) async {
     final row = t.toRow()..remove('id');
     final id = await _db.insert('txns', row, conflictAlgorithm: ConflictAlgorithm.ignore);
@@ -64,7 +94,7 @@ class AppDb {
       : _db.insert('meta', {'k': k, 'v': v}, conflictAlgorithm: ConflictAlgorithm.replace);
 
   Future<void> wipe() => _db.transaction((tx) async {
-        for (final t in ['people', 'txns', 'entries', 'meta']) {
+        for (final t in ['people', 'txns', 'entries', 'meta', 'accounts']) {
           await tx.delete(t);
         }
       });

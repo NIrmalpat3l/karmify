@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/money.dart';
-import 'pay_sheet.dart';
+import 'accounts_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -61,7 +61,7 @@ class ActivityScreen extends StatelessWidget {
           delay: stagger(3, stepMs: 60),
           child: Column(children: [
             for (final t in store.txns)
-              TxnTile(t, onTap: t.isDebit ? () => PaySheet.open(context, PaySheet.tag(t)) : null),
+              TxnTile(t, onTap: () => openTxn(context, t)),
           ]),
         ),
       ],

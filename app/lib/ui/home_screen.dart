@@ -2,13 +2,15 @@ import 'package:flutter/material.dart';
 
 import '../core/money.dart';
 import 'done_screen.dart';
+import 'accounts_screen.dart';
 import 'pay_sheet.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
 class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key, required this.onSeeAll});
+  const HomeScreen({super.key, required this.onSeeAll, required this.onAccounts});
   final VoidCallback onSeeAll;
+  final VoidCallback onAccounts;
 
   @override
   Widget build(BuildContext context) {
@@ -28,6 +30,8 @@ class HomeScreen extends StatelessWidget {
           Rise(delay: next(), child: const _EmptyCard())
         else ...[
           Rise(delay: next(), child: const _HeroCard()),
+          const SizedBox(height: 12),
+          Rise(delay: next(), child: _BalanceStrip(onTap: onAccounts)),
           const SizedBox(height: 12),
           for (final t in untagged.take(3)) ...[
             Rise(delay: next(), child: _UntaggedCard(txnId: t.id!)),
@@ -53,7 +57,7 @@ class HomeScreen extends StatelessWidget {
             delay: next(),
             child: Column(children: [
               for (final t in store.txns.take(5))
-                TxnTile(t, onTap: t.isDebit ? () => PaySheet.open(context, PaySheet.tag(t)) : null),
+                TxnTile(t, onTap: () => openTxn(context, t)),
             ]),
           ),
         ],
@@ -142,6 +146,60 @@ class _HeroCard extends StatelessWidget {
           Text('net ${owed >= owe ? '+' : '−'}${inr(owed - owe)}', style: mono(13, color: K.bg)),
         ]),
       ]),
+    );
+  }
+}
+
+/// One line under the hero card: what's in your accounts.
+class _BalanceStrip extends StatelessWidget {
+  const _BalanceStrip({required this.onTap});
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final store = StoreScope.of(context);
+    final accounts = store.activeAccounts;
+    final total = store.netWorth;
+    return Pressable(
+      onTap: accounts.isEmpty ? () => AccountEditor.open(context) : onTap,
+      semanticLabel: accounts.isEmpty ? 'Add an account' : 'Accounts',
+      child: KCard(
+        radius: 20,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(children: [
+          if (accounts.isEmpty)
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(color: K.chip, borderRadius: BorderRadius.circular(12)),
+              child: const Icon(Icons.account_balance_wallet_outlined, size: 18, color: K.text),
+            )
+          else
+            SizedBox(
+              width: 36.0 + 14 * (accounts.length.clamp(1, 3) - 1),
+              height: 36,
+              child: Stack(children: [
+                for (final (i, a) in accounts.take(3).indexed)
+                  Positioned(
+                    left: 14.0 * i,
+                    child: Container(
+                      decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), border: Border.all(color: K.surface, width: 2)),
+                      child: AccountBadge(a, size: 32),
+                    ),
+                  ),
+              ]),
+            ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: accounts.isEmpty
+                ? Text('Add your accounts to track balances', style: body(14, weight: FontWeight.w500))
+                : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('In your accounts', style: body(12, color: K.muted)),
+                    Text('${total < 0 ? '−' : ''}${inr(total)}', style: mono(16, color: total < 0 ? K.coral : K.text)),
+                  ]),
+          ),
+          const Icon(Icons.chevron_right_rounded, color: K.faint),
+        ]),
+      ),
     );
   }
 }
