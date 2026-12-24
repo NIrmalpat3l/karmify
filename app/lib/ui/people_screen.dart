@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/money.dart';
 import '../data/models.dart';
 import '../platform/upi.dart';
+import 'accounts_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -97,10 +98,9 @@ class _PersonCard extends StatelessWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Pill('Mark settled', expand: true, onTap: () async {
-                        final ok = await _confirm(context, 'Settle with ${person.name}?',
-                            v > 0 ? '${person.name} paid you ${inr(v)}.' : 'You paid ${person.name} ${inr(-v)}.');
-                        if (ok) {
-                          await store.settle(person.key);
+                        final r = await _settleDialog(context, person, v);
+                        if (r != null) {
+                          await store.settle(person.key, accountId: r.accountId);
                           if (context.mounted) toast(context, '${person.name} is all square');
                         }
                       }),
@@ -132,19 +132,34 @@ Future<void> _pay(BuildContext context, Person p, Paise amount) async {
   if (!ok && context.mounted) toast(context, 'No UPI app found');
 }
 
-Future<bool> _confirm(BuildContext context, String title, String text) async =>
-    await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(title, style: display(20, weight: FontWeight.w700)),
-        content: Text(text, style: body(14, color: K.muted)),
+/// Asks to confirm settling up and, when you have accounts, which account
+/// the money went into (or came out of).
+Future<({int? accountId})?> _settleDialog(BuildContext context, Person p, Paise v) {
+  final store = StoreScope.read(context);
+  int? account = store.defaultAccountId;
+  return showDialog<({int? accountId})>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (c, setState) => AlertDialog(
+        title: Text('Settle with ${p.name}?', style: display(20, weight: FontWeight.w700)),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(v > 0 ? '${p.name} paid you ${inr(v)}.' : 'You paid ${p.name} ${inr(-v)}.', style: body(14, color: K.muted)),
+            if (store.activeAccounts.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              SectionLabel(v > 0 ? 'Received in' : 'Paid from'),
+              AccountPicker(selected: account, noneLabel: 'Don\'t record', onChanged: (id) => setState(() => account = id)),
+            ],
+          ]),
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: Text('Cancel', style: body(14, color: K.muted))),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: Text('Settle', style: body(14, weight: FontWeight.w700, color: K.lime))),
+          TextButton(onPressed: () => Navigator.pop(c), child: Text('Cancel', style: body(14, color: K.muted))),
+          TextButton(onPressed: () => Navigator.pop(c, (accountId: account)), child: Text('Settle', style: body(14, weight: FontWeight.w700, color: K.lime))),
         ],
       ),
-    ) ??
-    false;
+    ),
+  );
+}
 
 InputDecoration _dec(String label, {String? hint}) => InputDecoration(
       labelText: label,

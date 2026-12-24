@@ -1,11 +1,26 @@
 import 'package:flutter/material.dart';
 
 import '../platform/upi.dart';
+import 'accounts_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
+
+  static Route<void> route() => MaterialPageRoute(
+        builder: (context) => Scaffold(
+          body: SafeArea(
+            child: Column(children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                child: Row(children: [RoundIconButton(icon: Icons.arrow_back_rounded, label: 'Back', onTap: () => Navigator.pop(context))]),
+              ),
+              const Expanded(child: SettingsScreen()),
+            ]),
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -103,7 +118,7 @@ class SettingsScreen extends StatelessWidget {
               child: Column(children: [
                 row('Sample data', 'Add a few example payments to try things out',
                     trailing: TextButton(onPressed: store.loadSample, child: Text('Add', style: body(14, weight: FontWeight.w600, color: K.lime)))),
-                row('Delete everything', 'Removes all payments, people and balances from this phone',
+                row('Delete everything', 'Removes all payments, accounts, people and balances from this phone',
                     last: true,
                     trailing: TextButton(
                       onPressed: () async {

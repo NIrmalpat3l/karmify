@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
+import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -75,7 +76,13 @@ class MainActivity : FlutterActivity() {
                         scanner.startScan()
                             .addOnSuccessListener { result.success(it.rawValue) }
                             .addOnCanceledListener { result.success(null) }
-                            .addOnFailureListener { result.error("SCAN_FAILED", it.message, null) }
+                            .addOnFailureListener {
+                                // Backing out while the scanner is still opening
+                                // arrives as a failure, not a cancel.
+                                val cancelled = (it as? MlKitException)?.errorCode == MlKitException.CODE_SCANNER_CANCELLED ||
+                                    it.message?.contains("cancel", ignoreCase = true) == true
+                                if (cancelled) result.success(null) else result.error("SCAN_FAILED", it.message, null)
+                            }
                     }
                     // The scanner UI is a Play services module. If it isn't on the
                     // phone yet, ask for it now and tell Dart to retry shortly,

@@ -5,7 +5,9 @@
 Karmify is an Android app for splitting shared expenses, built for hostel life.
 You pay for the group from any UPI app, write who was there, and Karmify works
 out who owes you what. Each payment is stored once: no more entering the same
-expense twice, once as your spend and again as what friends owe you.
+expense twice, once as your spend and again as what friends owe you. It also
+keeps track of your accounts (bank, cash, wallets, credit cards), so you
+always know what's left in each.
 
 ## Download
 
@@ -21,8 +23,9 @@ Store, not because anything was found. Karmify asks for no sensitive
 permissions (no SMS, contacts, camera or notifications), so Android's fraud
 protection doesn't block it.
 
-> This is an early version (0.1.0), signed with a development key. Updates
-> install over it, but a future Play Store version would need a fresh install.
+> Version 0.2.0. It's signed with a development key: updates install over it,
+> but a future Play Store version would need a fresh install. See
+> [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## How it works
 
@@ -48,7 +51,20 @@ record a payment you made in another app, or in cash. If a UPI app doesn't say
 clearly whether a payment went through, Karmify asks you on Home.
 
 **5. Settle up.** The People tab shows each balance, with buttons to remind
-someone on WhatsApp, pay what you owe, or mark it settled.
+someone on WhatsApp, pay what you owe, or mark it settled. When you mark it
+settled you can pick the account the money went into.
+
+**6. Know what's in each account.** On the Accounts tab, add your bank accounts,
+cash, wallets and credit cards with their current balance. Each payment comes
+out of one (Karmify picks the last one you used), so every balance stays up to
+date. You can also:
+- **Transfer** between your own accounts, like an ATM withdrawal (bank to cash)
+  or paying a card bill.
+- Record **money in**, like your allowance or a refund.
+- Open an account to see its balance, this month's in and out, and every
+  transaction in it.
+
+Tap any payment to change its split or account, or delete it.
 
 ## Privacy
 
@@ -71,14 +87,14 @@ Requires Flutter 3.35+ and the Android SDK.
 
 ```
 cd app
-flutter test                     # note and UPI parsing tests
+flutter test                     # note, UPI and account balance tests
 flutter run                      # on a connected phone with USB debugging
 flutter build apk --release --split-per-abi
 ```
 
 ```
 app/        Flutter app
-  lib/core/       note parser (### syntax), money helpers
+  lib/core/       note parser (### syntax), account balances, money helpers
   lib/data/       local SQLite database and app logic
   lib/platform/   UPI apps and QR scanner bridges
   lib/ui/         screens
@@ -90,8 +106,8 @@ releases/   prebuilt APKs
 
 ## Roadmap
 
-- Edit and delete payments
 - Monthly CSV export
+- Budgets per category
 - Back up to a file
 
 ## License

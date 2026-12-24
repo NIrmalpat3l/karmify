@@ -6,6 +6,7 @@ import '../core/note_parser.dart';
 import '../data/models.dart';
 import '../platform/scanner.dart';
 import '../platform/upi.dart';
+import 'accounts_screen.dart';
 import 'done_screen.dart';
 import 'theme.dart';
 import 'upi_picker.dart';
@@ -49,6 +50,8 @@ class _PaySheetState extends State<PaySheet> {
   final _amountFocus = FocusNode();
   bool _recordOnly = false;
   bool _busy = false;
+  int? _accountId;
+  bool _accountSet = false;
   UpiQr? _qr; // vendor read from a scanned QR
 
   bool get _tag => widget.mode == SheetMode.tag;
@@ -100,6 +103,23 @@ class _PaySheetState extends State<PaySheet> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_accountSet) {
+      _accountSet = true;
+      _accountId = _tag ? widget.txn!.accountId : StoreScope.read(context).defaultAccountId;
+    }
+  }
+
+  Future<void> _delete() async {
+    final store = StoreScope.read(context);
+    final nav = Navigator.of(context);
+    if (!await confirmDelete(context, what: 'this payment')) return;
+    await store.deleteTxn(widget.txn!);
+    nav.pop();
+  }
+
+  @override
   void dispose() {
     for (final c in [_amount, _note, _vpa, _payee]) {
       c.dispose();
@@ -141,7 +161,7 @@ class _PaySheetState extends State<PaySheet> {
     final note = _note.text.trim();
     try {
       if (_tag) {
-        final t = await store.tag(widget.txn!, note);
+        final t = await store.tag(widget.txn!.withAccount(_accountId), note);
         nav.pushReplacement(DoneScreen.route(t, label: 'Split saved'));
       } else if (_recordOnly) {
         final t = await store.recordManual(
@@ -149,6 +169,7 @@ class _PaySheetState extends State<PaySheet> {
           note: note,
           payee: _payee.text.trim().isEmpty ? null : _payee.text.trim(),
           vpa: _vpa.text.trim().isEmpty ? null : _vpa.text.trim(),
+          accountId: _accountId,
         );
         nav.pushReplacement(DoneScreen.route(t, label: 'Recorded'));
       } else {
@@ -157,7 +178,7 @@ class _PaySheetState extends State<PaySheet> {
         FocusScope.of(context).unfocus();
         final app = await UpiPicker.show(context, amount: _paise, payee: payee, lastUsed: store.lastUpiApp);
         if (app == null || !mounted) return;
-        final r = await store.startUpiPayment(amount: _paise, note: note, payee: payee, vpa: vpa, app: app);
+        final r = await store.startUpiPayment(amount: _paise, note: note, payee: payee, vpa: vpa, app: app, accountId: _accountId);
         if (!mounted) return;
         switch (r.status) {
           case UpiStatus.success:
@@ -207,8 +228,11 @@ class _PaySheetState extends State<PaySheet> {
                   child: const Icon(Icons.close_rounded, size: 20, color: K.text),
                 ),
               ),
-              Expanded(child: Center(child: Text(_tag ? 'Tag a payment' : 'New payment', style: display(17, weight: FontWeight.w700)))),
-              const SizedBox(width: 44),
+              Expanded(child: Center(child: Text(_tag ? 'Edit payment' : 'New payment', style: display(17, weight: FontWeight.w700)))),
+              if (_tag)
+                RoundIconButton(icon: Icons.delete_outline_rounded, label: 'Delete payment', color: K.coral, onTap: _delete)
+              else
+                const SizedBox(width: 44),
             ]),
           ),
           Expanded(
@@ -291,6 +315,29 @@ class _PaySheetState extends State<PaySheet> {
                   _Field(controller: _payee, label: 'Name (optional)', hint: 'Sharma Dhaba'),
                 ],
                 const SizedBox(height: 16),
+                if (store.activeAccounts.isNotEmpty) ...[
+                  SectionLabel(_recordOnly || _tag ? 'Paid from' : 'Paying from'),
+                  AccountPicker(
+                    selected: _accountId,
+                    noneLabel: _tag && _accountId == null ? 'No account' : null,
+                    onChanged: (id) => setState(() => _accountId = id),
+                  ),
+                  const SizedBox(height: 16),
+                ] else if (!_tag) ...[
+                  Pressable(
+                    onTap: () async {
+                      final id = await AccountEditor.open(context);
+                      if (id != null && mounted) setState(() => _accountId = id);
+                    },
+                    semanticLabel: 'Add an account',
+                    child: Row(children: [
+                      const Icon(Icons.add_circle_outline_rounded, size: 18, color: K.lime),
+                      const SizedBox(width: 8),
+                      Text('Add an account to track what\'s left in it', style: body(13, weight: FontWeight.w500, color: K.lime)),
+                    ]),
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 _Field(
                   controller: _note,
                   focusNode: _noteFocus,

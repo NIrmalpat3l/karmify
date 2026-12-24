@@ -238,27 +238,54 @@ String relTime(DateTime t) {
 
 /// One row in a list of payments.
 class TxnTile extends StatelessWidget {
-  const TxnTile(this.t, {super.key, this.onTap});
+  const TxnTile(this.t, {super.key, this.onTap, this.viewingAccount});
   final Txn t;
   final VoidCallback? onTap;
+
+  /// When shown inside one account's screen, transfers read as in or out of it.
+  final int? viewingAccount;
 
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final parsed = t.tagged ? parseNote(t.note!, t.amount) : null;
-    final title = parsed?.description ?? t.party;
-    final who = parsed == null || parsed.personal
-        ? null
-        : parsed.shares.map((s) => s.person == meKey ? 'You' : store.person(s.person).name).join(', ');
-    final where = t.via ?? (t.bank != null ? '${t.bank}${t.account != null ? ' ••${t.account}' : ''}' : null);
-    final sub = [
-      if (!t.tagged && t.isDebit) 'Needs a note',
-      ?who,
-      ?where,
-      relTime(t.at),
-    ].join(' · ');
-    final back = t.isDebit && t.tagged ? t.amount - t.myShare : 0;
-    final mark = t.isDebit ? (t.tagged ? K.lime : K.coral) : K.blue;
+    final needsNote = t.isPayment && t.isDebit && !t.tagged;
+    final from = store.account(t.accountId)?.name;
+    // Inside an account's own screen its name would repeat on every row.
+    final shownFrom = viewingAccount != null && viewingAccount == t.accountId ? null : from;
+    final String title, sub;
+    final IconData icon;
+    final Color mark, amountColor;
+    final String sign;
+    if (t.isTransfer) {
+      final to = store.account(t.toAccountId)?.name;
+      final incoming = viewingAccount != null && viewingAccount == t.toAccountId;
+      title = t.note ?? 'Transfer';
+      sub = ['${from ?? '?'} → ${to ?? '?'}', relTime(t.at)].join(' · ');
+      icon = Icons.swap_horiz_rounded;
+      mark = K.muted;
+      sign = viewingAccount == null ? '' : (incoming ? '+' : '−');
+      amountColor = incoming ? K.blue : K.text;
+    } else {
+      final parsed = t.tagged && t.isPayment ? parseNote(t.note!, t.amount) : null;
+      title = parsed?.description ?? (t.isIncome ? (t.note ?? t.counterparty ?? 'Money in') : t.party);
+      final who = parsed == null || parsed.personal
+          ? null
+          : parsed.shares.map((s) => s.person == meKey ? 'You' : store.person(s.person).name).join(', ');
+      final via = t.via == null || t.via == from ? null : t.via;
+      sub = [
+        if (needsNote) 'Needs a note',
+        if (t.isIncome && t.note != null) ?t.counterparty,
+        ?who,
+        ?shownFrom,
+        ?via,
+        relTime(t.at),
+      ].join(' · ');
+      icon = !t.isDebit ? Icons.south_west_rounded : (t.tagged ? Icons.call_split_rounded : Icons.edit_note_rounded);
+      mark = !t.isDebit ? K.blue : (t.tagged ? K.lime : K.coral);
+      sign = t.isDebit ? '−' : '+';
+      amountColor = t.isDebit ? K.text : K.blue;
+    }
+    final back = t.isPayment && t.isDebit && t.tagged ? t.amount - t.myShare : 0;
 
     return Pressable(
       onTap: onTap,
@@ -271,23 +298,19 @@ class TxnTile extends StatelessWidget {
             height: 42,
             alignment: Alignment.center,
             decoration: BoxDecoration(color: K.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: K.line)),
-            child: Icon(
-              t.isDebit ? (t.tagged ? Icons.call_split_rounded : Icons.edit_note_rounded) : Icons.south_west_rounded,
-              size: 18,
-              color: mark,
-            ),
+            child: Icon(icon, size: 18, color: mark),
           ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(15, weight: FontWeight.w600)),
               const SizedBox(height: 2),
-              Text(sub, maxLines: 2, overflow: TextOverflow.ellipsis, style: body(12, color: !t.tagged && t.isDebit ? K.coral : K.muted)),
+              Text(sub, maxLines: 2, overflow: TextOverflow.ellipsis, style: body(12, color: needsNote ? K.coral : K.muted)),
             ]),
           ),
           const SizedBox(width: 8),
           Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Text('${t.isDebit ? '−' : '+'}${inr(t.amount)}', style: mono(14, color: t.isDebit ? K.text : K.blue)),
+            Text('$sign${inr(t.amount)}', style: mono(14, color: amountColor)),
             if (back > 0) ...[
               const SizedBox(height: 2),
               Text('+${inr(back)} back', style: body(12, color: K.lime)),
