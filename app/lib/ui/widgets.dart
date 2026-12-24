@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 
 import '../core/money.dart';
 import '../core/note_parser.dart';
@@ -238,9 +240,12 @@ String relTime(DateTime t) {
 
 /// One row in a list of payments.
 class TxnTile extends StatelessWidget {
-  const TxnTile(this.t, {super.key, this.onTap, this.viewingAccount});
+  const TxnTile(this.t, {super.key, this.onTap, this.viewingAccount, this.showTime = false});
   final Txn t;
   final VoidCallback? onTap;
+
+  /// Under a date header: show the time of day instead of "2h" / "Mon".
+  final bool showTime;
 
   /// When shown inside one account's screen, transfers read as in or out of it.
   final int? viewingAccount;
@@ -260,7 +265,7 @@ class TxnTile extends StatelessWidget {
       final to = store.account(t.toAccountId)?.name;
       final incoming = viewingAccount != null && viewingAccount == t.toAccountId;
       title = t.note ?? 'Transfer';
-      sub = ['${from ?? '?'} → ${to ?? '?'}', relTime(t.at)].join(' · ');
+      sub = ['${from ?? '?'} → ${to ?? '?'}', showTime ? clock(t.at) : relTime(t.at)].join(' · ');
       icon = Icons.swap_horiz_rounded;
       mark = K.muted;
       sign = viewingAccount == null ? '' : (incoming ? '+' : '−');
@@ -278,7 +283,7 @@ class TxnTile extends StatelessWidget {
         ?who,
         ?shownFrom,
         ?via,
-        relTime(t.at),
+        showTime ? clock(t.at) : relTime(t.at),
       ].join(' · ');
       icon = !t.isDebit ? Icons.south_west_rounded : (t.tagged ? Icons.call_split_rounded : Icons.edit_note_rounded);
       mark = !t.isDebit ? K.blue : (t.tagged ? K.lime : K.coral);
@@ -319,6 +324,58 @@ class TxnTile extends StatelessWidget {
         ]),
       ),
     );
+  }
+}
+
+/// Keeps an amount field to digits with at most two decimals.
+final rupeeInput = <TextInputFormatter>[
+  TextInputFormatter.withFunction((old, next) => rupeeTyping.hasMatch(next.text) ? next : old),
+];
+
+const rupeeKeyboard = TextInputType.numberWithOptions(decimal: true);
+
+final _time = DateFormat('h:mm a');
+String clock(DateTime t) => _time.format(t).toLowerCase();
+
+/// "Today", "Yesterday", "Mon, 21 Dec" (with the year when it isn't this year).
+String dayLabel(DateTime d) {
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(d.year, d.month, d.day);
+  final diff = today.difference(day).inDays;
+  if (diff == 0) return 'Today';
+  if (diff == 1) return 'Yesterday';
+  return DateFormat(d.year == now.year ? 'EEE, d MMM' : 'EEE, d MMM y').format(d);
+}
+
+/// Transactions under a date header for each day, newest first.
+class TxnDayList extends StatelessWidget {
+  const TxnDayList(this.txns, {super.key, required this.onTap, this.viewingAccount});
+  final List<Txn> txns;
+  final void Function(Txn) onTap;
+  final int? viewingAccount;
+
+  @override
+  Widget build(BuildContext context) {
+    final groups = <DateTime, List<Txn>>{};
+    for (final t in txns) {
+      groups.putIfAbsent(DateTime(t.at.year, t.at.month, t.at.day), () => []).add(t);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      for (final MapEntry(key: day, value: list) in groups.entries) ...[
+        Padding(
+          padding: const EdgeInsets.only(top: 18, bottom: 2),
+          child: Row(children: [
+            Expanded(child: Text(dayLabel(day), style: body(13, weight: FontWeight.w600, color: K.muted))),
+            Builder(builder: (_) {
+              final out = list.where((t) => t.isPayment && t.isDebit && (viewingAccount == null || t.accountId == viewingAccount)).fold<int>(0, (a, t) => a + t.amount);
+              return out == 0 ? const SizedBox() : Text('−${inr(out)}', style: mono(12, weight: FontWeight.w400, color: K.faint));
+            }),
+          ]),
+        ),
+        for (final t in list) TxnTile(t, onTap: () => onTap(t), viewingAccount: viewingAccount, showTime: true),
+      ],
+    ]);
   }
 }
 

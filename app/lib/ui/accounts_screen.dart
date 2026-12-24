@@ -318,7 +318,7 @@ class AccountScreen extends StatelessWidget {
               ),
             Rise(
               delay: stagger(2, stepMs: 60),
-              child: Column(children: [for (final t in txns) TxnTile(t, viewingAccount: accountId, onTap: () => openTxn(context, t))]),
+              child: TxnDayList(txns, viewingAccount: accountId, onTap: (t) => openTxn(context, t)),
             ),
             const SizedBox(height: 10),
             Text('Started with ${a.opening < 0 ? '−' : ''}${inr(a.opening)}', style: body(12, color: K.faint)),
@@ -602,8 +602,8 @@ class _AccountEditorState extends State<AccountEditor> {
       SectionLabel(card ? 'Amount due right now (₹)' : editing ? 'Starting balance (₹)' : 'Balance right now (₹)'),
       TextField(
         controller: _opening,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+        keyboardType: rupeeKeyboard,
+        inputFormatters: rupeeInput,
         style: mono(15, weight: FontWeight.w400),
         decoration: _dec('0'),
       ),
@@ -740,8 +740,8 @@ class _MoneySheetState extends State<MoneySheet> {
           child: TextField(
             controller: _amount,
             autofocus: true,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+            keyboardType: rupeeKeyboard,
+            inputFormatters: rupeeInput,
             style: display(52),
             decoration: InputDecoration(
               border: InputBorder.none,
