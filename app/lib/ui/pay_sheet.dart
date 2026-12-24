@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/categories.dart';
 import '../core/money.dart';
 import '../core/note_parser.dart';
 import '../data/models.dart';
 import '../platform/scanner.dart';
 import '../platform/upi.dart';
 import 'accounts_screen.dart';
+import 'category_ui.dart';
 import 'done_screen.dart';
 import 'theme.dart';
 import 'upi_picker.dart';
@@ -50,6 +52,17 @@ class _PaySheetState extends State<PaySheet> {
     for (final e in _draft.fixed.entries) e.key: TextEditingController(text: _rupees(e.value)),
   };
   late bool _custom = _draft.fixed.isNotEmpty;
+
+  /// The category you picked; null while Karmify's guess is used.
+  late SpendCategory? _picked = widget.txn?.category;
+
+  SpendCategory get _guess => guessCategory(
+        description: _desc.text,
+        payee: _payee.text.isEmpty ? (_qr?.name ?? widget.txn?.counterparty) : _payee.text,
+        vpa: _vpa.text.isEmpty ? widget.txn?.vpa : _vpa.text,
+        mcc: _qr?.mcc,
+      );
+  SpendCategory get _category => _picked ?? _guess;
   final _vpa = TextEditingController();
   final _payee = TextEditingController();
   final _noteFocus = FocusNode();
@@ -224,7 +237,7 @@ class _PaySheetState extends State<PaySheet> {
     final note = _note.trim();
     try {
       if (_tag) {
-        final t = await store.tag(widget.txn!.withAccount(_accountId), note);
+        final t = await store.tag(widget.txn!.withAccount(_accountId), note, category: _category);
         nav.pushReplacement(DoneScreen.route(t, label: 'Split saved'));
       } else if (_recordOnly) {
         final t = await store.recordManual(
@@ -233,6 +246,7 @@ class _PaySheetState extends State<PaySheet> {
           payee: _payee.text.trim().isEmpty ? null : _payee.text.trim(),
           vpa: _vpa.text.trim().isEmpty ? null : _vpa.text.trim(),
           accountId: _accountId,
+          category: _category,
         );
         nav.pushReplacement(DoneScreen.route(t, label: 'Recorded'));
       } else {
@@ -241,7 +255,7 @@ class _PaySheetState extends State<PaySheet> {
         FocusScope.of(context).unfocus();
         final app = await UpiPicker.show(context, amount: _paise, payee: payee, lastUsed: store.lastUpiApp);
         if (app == null || !mounted) return;
-        final r = await store.startUpiPayment(amount: _paise, note: note, payee: payee, vpa: vpa, app: app, accountId: _accountId);
+        final r = await store.startUpiPayment(amount: _paise, note: note, payee: payee, vpa: vpa, app: app, accountId: _accountId, category: _category);
         if (!mounted) return;
         switch (r.status) {
           case UpiStatus.success:
@@ -385,6 +399,8 @@ class _PaySheetState extends State<PaySheet> {
                   hint: 'Biryani night',
                   autofocus: _tag,
                 ),
+                const SizedBox(height: 14),
+                CategoryPicker(selected: _category, auto: _picked == null, onChanged: (c) => setState(() => _picked = c)),
                 const SizedBox(height: 20),
                 Row(children: [
                   const Expanded(child: SectionLabel('Split with')),

@@ -1,6 +1,7 @@
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+import '../core/categories.dart';
 import 'models.dart';
 
 /// Thin wrapper over the on-device SQLite database. Nothing leaves the phone.
@@ -10,8 +11,9 @@ class AppDb {
 
   static Future<AppDb> open() async {
     final path = p.join(await getDatabasesPath(), 'karmify.db');
-    final db = await openDatabase(path, version: 2, onUpgrade: (db, from, _) async {
+    final db = await openDatabase(path, version: 3, onUpgrade: (db, from, _) async {
       if (from < 2) await _addAccounts(db);
+      if (from < 3) await _addCategories(db);
     }, onCreate: (db, _) async {
       await db.execute('''CREATE TABLE people(
         key TEXT PRIMARY KEY, name TEXT NOT NULL, vpa TEXT, color INTEGER NOT NULL DEFAULT 0)''');
@@ -26,6 +28,7 @@ class AppDb {
       await db.execute('CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT)');
       await db.execute('CREATE INDEX idx_entries_txn ON entries(txn_id)');
       await _addAccounts(db);
+      await _addCategories(db);
     });
     return AppDb._(db);
   }
@@ -39,6 +42,19 @@ class AppDb {
     await db.execute('ALTER TABLE txns ADD COLUMN account_id INTEGER');
     await db.execute('ALTER TABLE txns ADD COLUMN to_account_id INTEGER');
     await db.execute("UPDATE txns SET kind = 'income' WHERE debit = 0");
+  }
+
+  /// Version 3: a category for every payment, guessed for the ones already
+  /// there from their note and payee.
+  static Future<void> _addCategories(Database db) async {
+    await db.execute('ALTER TABLE txns ADD COLUMN category TEXT');
+    final rows = await db.query('txns', columns: ['id', 'note', 'counterparty', 'vpa'], where: "kind = 'payment'");
+    for (final r in rows) {
+      final note = r['note'] as String?;
+      final desc = note == null ? null : (note.contains('###') ? note.substring(0, note.indexOf('###')) : note);
+      final c = guessCategory(description: desc, payee: r['counterparty'] as String?, vpa: r['vpa'] as String?);
+      await db.update('txns', {'category': c.name}, where: 'id = ?', whereArgs: [r['id']]);
+    }
   }
 
   Future<List<Account>> accounts() async => (await _db.query('accounts', orderBy: 'archived, id')).map(Account.fromRow).toList();

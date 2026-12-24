@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/categories.dart';
 import '../core/ledger.dart';
 import '../core/money.dart';
 import '../core/note_parser.dart';
@@ -153,6 +154,22 @@ class Store extends ChangeNotifier {
     await _reload();
   }
 
+  /// What you spent per category in a month, largest first. With [mine],
+  /// only your own share of split payments counts.
+  List<({SpendCategory category, Paise amount, int count})> categorySpend(DateTime month, {bool mine = true}) {
+    final sum = <SpendCategory, Paise>{}, n = <SpendCategory, int>{};
+    for (final t in txns) {
+      if (!t.isPayment || !t.isDebit || t.at.year != month.year || t.at.month != month.month) continue;
+      final c = t.category ?? SpendCategory.other;
+      final v = mine ? (t.tagged ? t.myShare : t.amount) : t.amount;
+      if (v <= 0) continue;
+      sum[c] = (sum[c] ?? 0) + v;
+      n[c] = (n[c] ?? 0) + 1;
+    }
+    return [for (final e in sum.entries) (category: e.key, amount: e.value, count: n[e.key]!)]
+      ..sort((a, b) => b.amount.compareTo(a.amount));
+  }
+
   ({Paise spent, Paise mine, Paise fronted}) monthStats(DateTime month) {
     var spent = 0, mine = 0;
     for (final t in txns) {
@@ -192,10 +209,14 @@ class Store extends ChangeNotifier {
 
   /// Attaches a note ("dinner ### me rahul amit") to a payment and writes the
   /// resulting shares. Re-tagging replaces the old split.
-  Future<Txn> tag(Txn t, String note) async {
+  Future<Txn> tag(Txn t, String note, {SpendCategory? category}) async {
     final parsed = parseNote(note, t.amount);
     await _ensurePeople(parsed.shares.map((s) => s.person));
-    final updated = t.copyWith(note: note.trim(), myShare: parsed.myShare);
+    final updated = t.copyWith(
+      note: note.trim(),
+      myShare: parsed.myShare,
+      category: category ?? t.category ?? guessCategory(description: parsed.description, payee: t.counterparty, vpa: t.vpa),
+    );
     await _db.updateTxn(updated);
     await _db.replaceSplits(t.id!, [
       for (final s in parsed.shares)
@@ -218,6 +239,7 @@ class Store extends ChangeNotifier {
     String source = 'manual',
     String? reference,
     int? accountId,
+    SpendCategory? category,
   }) async {
     if (accountId != null) await _setLastAccount(accountId);
     final t = Txn(
@@ -232,7 +254,7 @@ class Store extends ChangeNotifier {
       accountId: accountId,
     );
     final id = await _db.insertTxn(t);
-    return tag(Txn.fromRow(t.toRow()..['id'] = id), note);
+    return tag(Txn.fromRow(t.toRow()..['id'] = id), note, category: category);
   }
 
   // ---------- paying through a UPI app ----------
@@ -248,8 +270,9 @@ class Store extends ChangeNotifier {
     required String vpa,
     UpiApp? app,
     int? accountId,
+    SpendCategory? category,
   }) async {
-    final p = PendingPayment(amount, note, payee, vpa, DateTime.now(), via: app?.label, accountId: accountId);
+    final p = PendingPayment(amount, note, payee, vpa, DateTime.now(), via: app?.label, accountId: accountId, category: category);
     await _db.setMeta('pending', jsonEncode(p.toJson()));
     if (app != null) {
       await _db.setMeta('last_upi_app', app.package);
@@ -274,6 +297,7 @@ class Store extends ChangeNotifier {
           source: 'app',
           reference: r.reference,
           accountId: accountId,
+          category: category,
         );
         return (status: r.status, txn: t);
       case UpiStatus.cancelled:
@@ -291,7 +315,7 @@ class Store extends ChangeNotifier {
     final p = pending;
     if (p == null) return null;
     await _db.setMeta('pending', null);
-    return recordManual(amount: p.amount, note: p.note, payee: p.payee, vpa: p.vpa, via: p.via ?? 'UPI', at: p.startedAt, accountId: p.accountId);
+    return recordManual(amount: p.amount, note: p.note, payee: p.payee, vpa: p.vpa, via: p.via ?? 'UPI', at: p.startedAt, accountId: p.accountId, category: p.category);
   }
 
   Future<void> dropPending() async {
