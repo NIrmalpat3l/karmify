@@ -14,7 +14,7 @@ import 'widgets.dart';
 enum SheetMode { pay, tag }
 
 /// Full-screen sheet used both to start a new payment and to tag one that
-/// was picked up from a bank SMS.
+/// has no note yet.
 class PaySheet extends StatefulWidget {
   const PaySheet.pay({super.key, this.scanOnOpen = false}) : txn = null, mode = SheetMode.pay;
   const PaySheet.tag(Txn this.txn, {super.key}) : mode = SheetMode.tag, scanOnOpen = false;
@@ -237,7 +237,7 @@ class _PaySheetState extends State<PaySheet> {
                           ),
                         ]),
                       ),
-                      Text(t.source == 'sms' ? 'from SMS' : 'manual', style: body(12, color: K.muted)),
+                      Text(t.source == 'app' ? 'via UPI app' : 'manual', style: body(12, color: K.muted)),
                     ]),
                   )
                 else

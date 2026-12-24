@@ -1,55 +1,22 @@
 import 'package:flutter/material.dart';
 
 import 'activity_screen.dart';
-import 'done_screen.dart';
 import 'home_screen.dart';
 import 'pay_sheet.dart';
 import 'people_screen.dart';
-import 'sources_screen.dart';
+import 'settings_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Bottom tabs plus the lime "new payment" button. Also checks for new bank
-/// SMS whenever the app comes back to the foreground (e.g. after paying in
-/// a UPI app).
+/// Bottom tabs plus the lime "scan and pay" button.
 class Shell extends StatefulWidget {
   const Shell({super.key});
   @override
   State<Shell> createState() => _ShellState();
 }
 
-class _ShellState extends State<Shell> with WidgetsBindingObserver {
+class _ShellState extends State<Shell> {
   int _tab = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _check());
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _check();
-  }
-
-  Future<void> _check() async {
-    final store = StoreScope.read(context);
-    final r = await store.importSms();
-    if (!mounted) return;
-    if (r.matchedPending != null) {
-      Navigator.of(context).popUntil((route) => route.isFirst);
-      Navigator.of(context).push(DoneScreen.route(r.matchedPending!, label: 'Paid and matched'));
-    } else if (r.added > 0 && store.untagged.isNotEmpty) {
-      toast(context, '${r.added} new payment${r.added == 1 ? '' : 's'} from SMS');
-    }
-  }
 
   void _go(int i) => setState(() => _tab = i);
 
@@ -59,7 +26,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       HomeScreen(onSeeAll: () => _go(1)),
       const ActivityScreen(),
       const PeopleScreen(),
-      const SourcesScreen(),
+      const SettingsScreen(),
     ];
     return Scaffold(
       body: SafeArea(bottom: false, child: KeyedSubtree(key: ValueKey(_tab), child: screens[_tab])),
@@ -94,7 +61,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                 ),
               ),
               _TabButton(icon: Icons.group_outlined, label: 'People', on: _tab == 2, onTap: () => _go(2)),
-              _TabButton(icon: Icons.power_outlined, label: 'Sources', on: _tab == 3, onTap: () => _go(3)),
+              _TabButton(icon: Icons.tune_rounded, label: 'Settings', on: _tab == 3, onTap: () => _go(3)),
             ]),
           ),
         ),

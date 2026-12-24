@@ -1,8 +1,6 @@
 package app.karmify.karmify
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
@@ -20,56 +18,17 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 
 /**
- * Native bridges for Karmify:
- *  - karmify/sms  : read the SMS inbox (read only; never sends or deletes)
+ * Native bridges for Karmify (it never touches SMS):
  *  - karmify/upi  : list installed UPI apps and pay through a chosen one
  *  - karmify/scan : scan a QR code with Google's code scanner
  */
 class MainActivity : FlutterActivity() {
-    private val smsRequestCode = 4421
     private val upiRequestCode = 7001
-    private var pendingPermission: MethodChannel.Result? = null
     private var pendingPayment: MethodChannel.Result? = null
-
-    private fun smsGranted() =
-        checkCallingOrSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
-
-        MethodChannel(messenger, "karmify/sms").setMethodCallHandler { call, result ->
-            when (call.method) {
-                "hasPermission" -> result.success(smsGranted())
-                "requestPermission" -> {
-                    if (smsGranted() || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-                        result.success(smsGranted())
-                    } else if (pendingPermission != null) {
-                        result.error("BUSY", "A permission request is already showing", null)
-                    } else {
-                        pendingPermission = result
-                        requestPermissions(arrayOf(Manifest.permission.READ_SMS), smsRequestCode)
-                    }
-                }
-                "inbox" -> {
-                    if (!smsGranted()) {
-                        result.error("NO_PERMISSION", "READ_SMS not granted", null)
-                        return@setMethodCallHandler
-                    }
-                    val afterId = (call.argument<Number>("afterId") ?: 0).toLong()
-                    val since = (call.argument<Number>("since") ?: 0).toLong()
-                    Thread {
-                        try {
-                            val out = readInbox(afterId, since)
-                            runOnUiThread { result.success(out) }
-                        } catch (e: Exception) {
-                            runOnUiThread { result.error("READ_FAILED", e.message, null) }
-                        }
-                    }.start()
-                }
-                else -> result.notImplemented()
-            }
-        }
 
         MethodChannel(messenger, "karmify/upi").setMethodCallHandler { call, result ->
             when (call.method) {
@@ -149,14 +108,6 @@ class MainActivity : FlutterActivity() {
         res.success(mapOf("resultCode" to resultCode, "raw" to raw))
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == smsRequestCode) {
-            pendingPermission?.success(grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)
-            pendingPermission = null
-        }
-    }
-
     private fun upiApps(): List<Map<String, Any?>> {
         val pm = packageManager
         val probe = Intent(Intent.ACTION_VIEW, Uri.parse("upi://pay?pa=test@upi&pn=test&am=1&cu=INR"))
@@ -195,31 +146,5 @@ class MainActivity : FlutterActivity() {
         val out = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
         return out.toByteArray()
-    }
-
-    private fun readInbox(afterId: Long, since: Long): List<Map<String, Any?>> {
-        val out = ArrayList<Map<String, Any?>>()
-        val cursor = contentResolver.query(
-            Uri.parse("content://sms/inbox"),
-            arrayOf("_id", "address", "body", "date"),
-            "_id > ? AND date > ?",
-            arrayOf(afterId.toString(), since.toString()),
-            "_id ASC"
-        ) ?: return out
-        cursor.use {
-            val iId = it.getColumnIndexOrThrow("_id")
-            val iAddr = it.getColumnIndexOrThrow("address")
-            val iBody = it.getColumnIndexOrThrow("body")
-            val iDate = it.getColumnIndexOrThrow("date")
-            while (it.moveToNext() && out.size < 5000) {
-                out.add(mapOf(
-                    "id" to it.getLong(iId),
-                    "address" to it.getString(iAddr),
-                    "body" to it.getString(iBody),
-                    "date" to it.getLong(iDate)
-                ))
-            }
-        }
-        return out
     }
 }

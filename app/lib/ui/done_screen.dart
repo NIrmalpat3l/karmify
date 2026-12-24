@@ -48,7 +48,6 @@ class _DoneScreenState extends State<DoneScreen> with SingleTickerProviderStateM
     final parsed = parseNote(t.note ?? '', t.amount);
     final owing = parsed.shares.where((s) => s.person != meKey).toList();
     final match = [
-      if (t.source == 'sms') 'Matched ${t.bank ?? 'bank'} SMS${t.account != null ? ' ••${t.account}' : ''}',
       if (t.reference != null) 'UPI ref ${t.reference}',
       if (t.source == 'manual') 'Recorded by you',
     ].join('\n');

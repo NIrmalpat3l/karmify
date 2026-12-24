@@ -137,8 +137,8 @@ class Entry {
       );
 }
 
-/// A payment started from Karmify and handed to a UPI app. When the bank SMS
-/// for it arrives, the note is attached to that transaction automatically.
+/// A payment started from Karmify and handed to a UPI app, waiting for the
+/// app's reply or for you to confirm whether it went through.
 class PendingPayment {
   final Paise amount;
   final String note;

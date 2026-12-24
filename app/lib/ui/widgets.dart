@@ -272,7 +272,7 @@ class TxnTile extends StatelessWidget {
             alignment: Alignment.center,
             decoration: BoxDecoration(color: K.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: K.line)),
             child: Icon(
-              t.isDebit ? (t.tagged ? Icons.call_split_rounded : Icons.sms_outlined) : Icons.south_west_rounded,
+              t.isDebit ? (t.tagged ? Icons.call_split_rounded : Icons.edit_note_rounded) : Icons.south_west_rounded,
               size: 18,
               color: mark,
             ),

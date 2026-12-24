@@ -1,26 +1,15 @@
 import 'package:flutter/material.dart';
 
+import '../platform/upi.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-class SourcesScreen extends StatelessWidget {
-  const SourcesScreen({super.key});
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final accounts = <String>{
-      for (final t in store.txns)
-        if (t.bank != null) '${t.bank}${t.account != null ? ' ••${t.account}' : ''}',
-    }.toList()
-      ..sort();
-    final status = !store.smsEnabled
-        ? 'Off'
-        : !store.smsGranted
-            ? 'Needs SMS permission'
-            : store.lastImport == null
-                ? 'On'
-                : 'On · checked ${relTime(store.lastImport!)} ago';
 
     Widget row(String title, String sub, {Widget? trailing, bool last = false}) => Container(
           constraints: const BoxConstraints(minHeight: 60),
@@ -41,51 +30,66 @@ class SourcesScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
       children: [
-        Rise(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Sources', style: display(30)),
-            const SizedBox(height: 6),
-            Text('Where Karmify picks up payments. Everything stays on this phone.', style: body(13, color: K.muted, height: 1.5)),
-          ]),
-        ),
+        Rise(child: Text('Settings', style: display(30))),
         const SizedBox(height: 18),
         Rise(
           delay: stagger(1, stepMs: 60),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const SectionLabel('Bank SMS'),
+            const SectionLabel('UPI apps on this phone'),
             KCard(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: Column(children: [
-                row('Read bank SMS', status,
-                    last: accounts.isEmpty,
-                    trailing: Switch(
-                      value: store.smsEnabled,
-                      onChanged: store.setSmsEnabled,
-                      activeTrackColor: K.lime,
-                      activeThumbColor: K.bg,
-                      inactiveTrackColor: K.line,
-                      inactiveThumbColor: K.faint,
-                      trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
-                    )),
-                for (final (i, a) in accounts.indexed) row(a, 'Seen in your SMS', last: i == accounts.length - 1),
-              ]),
+              padding: const EdgeInsets.all(16),
+              child: FutureBuilder<List<UpiApp>>(
+                future: Upi.apps(),
+                builder: (context, snap) {
+                  final apps = snap.data ?? const <UpiApp>[];
+                  if (snap.connectionState != ConnectionState.done) {
+                    return const SizedBox(height: 48, child: Center(child: CircularProgressIndicator(color: K.lime, strokeWidth: 2)));
+                  }
+                  return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(
+                      apps.isEmpty ? 'No UPI apps found. Install GPay, PhonePe or any UPI app.' : 'Karmify can pay through any of these. You pick one each time.',
+                      style: body(13, color: K.muted, height: 1.4),
+                    ),
+                    if (apps.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Wrap(spacing: 10, runSpacing: 10, children: [
+                        for (final a in apps)
+                          Tooltip(
+                            message: a.label,
+                            child: Container(
+                              width: 44,
+                              height: 44,
+                              padding: const EdgeInsets.all(5),
+                              decoration: BoxDecoration(
+                                color: K.chip,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: a.package == store.lastUpiApp ? K.lime : K.line),
+                              ),
+                              child: a.icon == null
+                                  ? Center(child: Text(a.label[0], style: display(16)))
+                                  : ClipRRect(borderRadius: BorderRadius.circular(9), child: Image.memory(a.icon!)),
+                            ),
+                          ),
+                      ]),
+                    ],
+                  ]);
+                },
+              ),
             ),
-            const SizedBox(height: 12),
-            Pill('Check SMS now', style: PillStyle.ghost, icon: Icons.refresh_rounded, onTap: () async {
-              final r = await store.importSms(askPermission: true);
-              if (!context.mounted) return;
-              toast(context, r.error != null ? 'Could not read SMS' : (r.added == 0 ? 'No new bank payments' : 'Picked up ${r.added}'));
-            }),
           ]),
         ),
         const SizedBox(height: 22),
         Rise(
           delay: stagger(2, stepMs: 60),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const SectionLabel('UPI apps'),
+            const SectionLabel('Privacy'),
             KCard(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: row('Any UPI app', 'Paying from Karmify opens your phone\'s UPI app list: GPay, PhonePe, super.money, PayZapp or any other. The note is saved first, then matched to the bank SMS.', last: true),
+              child: row(
+                'Stays on this phone',
+                'Karmify never reads your SMS and has no server or account. Your payments, people and balances live only in this app.',
+                last: true,
+              ),
             ),
           ]),
         ),

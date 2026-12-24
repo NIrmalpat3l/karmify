@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../core/money.dart';
-import '../data/store.dart';
 import 'done_screen.dart';
 import 'pay_sheet.dart';
 import 'theme.dart';
@@ -25,7 +24,6 @@ class HomeScreen extends StatelessWidget {
         Rise(delay: next(), child: const _Header()),
         const SizedBox(height: 18),
         if (store.pending != null) ...[Rise(delay: next(), child: const _PendingCard()), const SizedBox(height: 12)],
-        if (store.smsEnabled && !store.smsGranted) ...[Rise(delay: next(), child: const _SmsAskCard()), const SizedBox(height: 12)],
         if (empty)
           Rise(delay: next(), child: const _EmptyCard())
         else ...[
@@ -161,7 +159,7 @@ class _UntaggedCard extends StatelessWidget {
           width: 44,
           height: 44,
           decoration: BoxDecoration(color: const Color(0xFF2A2016), borderRadius: BorderRadius.circular(14)),
-          child: const Icon(Icons.sms_outlined, size: 20, color: K.coral),
+          child: const Icon(Icons.edit_note_rounded, size: 22, color: K.coral),
         ),
         const SizedBox(width: 14),
         Expanded(
@@ -169,7 +167,7 @@ class _UntaggedCard extends StatelessWidget {
             Row(children: [
               const BlinkDot(),
               const SizedBox(width: 6),
-              Text('Untagged · from bank SMS', style: body(12, weight: FontWeight.w600, color: K.coral)),
+              Text('Needs a note', style: body(12, weight: FontWeight.w600, color: K.coral)),
             ]),
             const SizedBox(height: 3),
             Text('${inr(t.amount)} to ${t.party}', maxLines: 1, overflow: TextOverflow.ellipsis, style: body(15, weight: FontWeight.w600)),
@@ -198,48 +196,26 @@ class _PendingCard extends StatelessWidget {
         Row(children: [
           const BlinkDot(color: K.lime),
           const SizedBox(width: 6),
-          Text('Waiting for the bank SMS', style: body(12, weight: FontWeight.w600, color: K.lime)),
+          Text('Did this payment go through?', style: body(12, weight: FontWeight.w600, color: K.lime)),
         ]),
         const SizedBox(height: 4),
         Text('${inr(p.amount)} to ${p.payee}', style: body(15, weight: FontWeight.w600)),
         const SizedBox(height: 2),
-        Text('Started ${relTime(p.startedAt)} ago. It will match automatically when the SMS arrives.', style: body(12, color: K.muted)),
+        Text('${p.via ?? 'The UPI app'} didn\'t say whether it worked. Check the app, then tell Karmify.', style: body(12, color: K.muted, height: 1.4)),
         const SizedBox(height: 12),
         Row(children: [
           Expanded(
-            child: Pill('Cancel', style: PillStyle.ghost, expand: true, onTap: () => store.dropPending()),
+            child: Pill('It didn\'t', style: PillStyle.ghost, expand: true, onTap: () => store.dropPending()),
           ),
           const SizedBox(width: 8),
           Expanded(
             child: Pill('It went through', expand: true, onTap: () async {
               final nav = Navigator.of(context);
-              final r = await store.importSms();
-              final t = r.matchedPending ?? await store.confirmPending();
+              final t = await store.confirmPending();
               if (t != null) nav.push(DoneScreen.route(t, label: 'Split saved'));
             }),
           ),
         ]),
-      ]),
-    );
-  }
-}
-
-class _SmsAskCard extends StatelessWidget {
-  const _SmsAskCard();
-  @override
-  Widget build(BuildContext context) {
-    final store = StoreScope.of(context);
-    return KCard(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Let Karmify read bank SMS', style: body(15, weight: FontWeight.w600)),
-        const SizedBox(height: 4),
-        Text('Debits and credits get picked up on their own, from every bank and UPI app. Messages never leave this phone.',
-            style: body(13, color: K.muted, height: 1.45)),
-        const SizedBox(height: 12),
-        Pill('Allow SMS access', style: PillStyle.lime, onTap: () async {
-          final r = await store.importSms(askPermission: true);
-          if (context.mounted) _report(context, r);
-        }),
       ]),
     );
   }
@@ -255,26 +231,13 @@ class _EmptyCard extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Nothing here yet', style: display(24, weight: FontWeight.w700)),
         const SizedBox(height: 8),
-        Text('Tap the lime button to pay or record a payment, or read your bank SMS to pull in recent ones.',
+        Text('Tap the lime button to scan a QR and pay. Already paid somewhere else? Record it from the same screen.',
             style: body(14, color: K.muted, height: 1.45)),
         const SizedBox(height: 16),
         Wrap(spacing: 8, runSpacing: 8, children: [
-          if (store.smsGranted || !store.smsEnabled)
-            Pill('Read bank SMS', style: PillStyle.lime, onTap: () async {
-              final r = await store.importSms(askPermission: true);
-              if (context.mounted) _report(context, r);
-            }),
           Pill('Try sample data', style: PillStyle.ghost, onTap: () => store.loadSample()),
         ]),
       ]),
     );
-  }
-}
-
-void _report(BuildContext context, ImportResult r) {
-  if (r.error != null) {
-    toast(context, r.error!.contains('permission') ? 'SMS access was not allowed' : 'Could not read SMS');
-  } else {
-    toast(context, r.added == 0 ? 'No new bank payments found' : 'Picked up ${r.added} payment${r.added == 1 ? '' : 's'}');
   }
 }
