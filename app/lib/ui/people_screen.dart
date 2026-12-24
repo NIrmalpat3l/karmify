@@ -312,7 +312,8 @@ Future<({int? accountId})?> _settleDialog(BuildContext context, Person p, Paise 
     builder: (c) => StatefulBuilder(
       builder: (c, setState) => AlertDialog(
         title: Text('Settle with ${p.name}?', style: display(20, weight: FontWeight.w700)),
-        content: SingleChildScrollView(
+        content: SizedBox(
+          width: double.maxFinite,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(v > 0 ? '${p.name} paid you ${inr(v)}.' : 'You paid ${p.name} ${inr(-v)}.', style: body(14, color: K.muted)),
             if (store.activeAccounts.isNotEmpty) ...[

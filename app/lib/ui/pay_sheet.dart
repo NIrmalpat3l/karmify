@@ -43,7 +43,13 @@ class PaySheet extends StatefulWidget {
 
 class _PaySheetState extends State<PaySheet> {
   late final _amount = TextEditingController(text: widget.txn == null ? '' : _rupees(widget.txn!.amount));
-  late final _note = TextEditingController(text: widget.txn?.note ?? '');
+  late final _draft = draftFromNote(widget.txn?.note ?? '');
+  late final _desc = TextEditingController(text: _draft.description);
+  late final List<String> _with = _draft.people.isEmpty ? [meKey] : [..._draft.people];
+  late final Map<String, TextEditingController> _fixed = {
+    for (final e in _draft.fixed.entries) e.key: TextEditingController(text: _rupees(e.value)),
+  };
+  late bool _custom = _draft.fixed.isNotEmpty;
   final _vpa = TextEditingController();
   final _payee = TextEditingController();
   final _noteFocus = FocusNode();
@@ -61,9 +67,13 @@ class _PaySheetState extends State<PaySheet> {
   @override
   void initState() {
     super.initState();
-    for (final c in [_amount, _note, _vpa, _payee]) {
+    for (final c in [_amount, _vpa, _payee]) {
       c.addListener(() => setState(() {}));
     }
+    for (final c in _fixed.values) {
+      c.addListener(() => setState(() {}));
+    }
+    _desc.addListener(_onDesc);
     if (widget.scanOnOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(milliseconds: 350), _scan));
     }
@@ -119,9 +129,71 @@ class _PaySheetState extends State<PaySheet> {
     nav.pop();
   }
 
+  /// The note as it will be stored: "dinner ### me rahul:200 amit".
+  String get _note => noteFromDraft(_desc.text, _with, {
+        if (_custom)
+          for (final k in _with)
+            if (parseRupees(_fixed[k]?.text ?? '') case final p? when p > 0) k: p,
+      });
+
+  /// Old habit still works: typing "### me rahul" in the description picks
+  /// those people.
+  void _onDesc() {
+    final text = _desc.text;
+    if (text.contains('###')) {
+      final d = draftFromNote(text);
+      _desc.value = TextEditingValue(text: d.description, selection: TextSelection.collapsed(offset: d.description.length));
+      for (final k in d.people) {
+        if (!_with.contains(k)) _with.add(k);
+      }
+      for (final e in d.fixed.entries) {
+        _fixedFor(e.key).text = _rupees(e.value);
+        _custom = true;
+      }
+    }
+    setState(() {});
+  }
+
+  TextEditingController _fixedFor(String key) =>
+      _fixed.putIfAbsent(key, () => TextEditingController()..addListener(() => setState(() {})));
+
+  void _toggle(String key) {
+    HapticFeedback.selectionClick();
+    setState(() => _with.contains(key) ? _with.remove(key) : _with.add(key));
+  }
+
+  Future<void> _newPerson() async {
+    final name = TextEditingController();
+    final store = StoreScope.read(context);
+    final typed = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Add someone', style: display(20, weight: FontWeight.w700)),
+        content: TextField(
+          controller: name,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          style: body(15),
+          decoration: const InputDecoration(hintText: 'Name'),
+          onSubmitted: (v) => Navigator.pop(c, v),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: Text('Cancel', style: body(14, color: K.muted))),
+          TextButton(onPressed: () => Navigator.pop(c, name.text), child: Text('Add', style: body(14, weight: FontWeight.w700, color: K.lime))),
+        ],
+      ),
+    );
+    final key = keyFromName(typed ?? '');
+    if (key.isEmpty || key == meKey || !mounted) return;
+    if (!store.people.containsKey(key)) {
+      await store.savePerson(Person(key, typed!.trim(), color: store.peopleList.length));
+    }
+    if (!_with.contains(key)) setState(() => _with.add(key));
+  }
+
   @override
   void dispose() {
-    for (final c in [_amount, _note, _vpa, _payee]) {
+    for (final c in [_amount, _desc, _vpa, _payee, ..._fixed.values]) {
       c.dispose();
     }
     _noteFocus.dispose();
@@ -140,15 +212,6 @@ class _PaySheetState extends State<PaySheet> {
     return null;
   }
 
-  void _addPerson(String key) {
-    var text = _note.text.trimRight();
-    if (!text.contains('###')) text = '${text.isEmpty ? '' : '$text '}###';
-    final after = text.substring(text.indexOf('###') + 3).toLowerCase().split(RegExp(r'\s+'));
-    if (after.any((t) => t.split(':').first == key)) return;
-    _note.text = '$text $key';
-    _note.selection = TextSelection.collapsed(offset: _note.text.length);
-  }
-
   Future<void> _submit() async {
     final problem = _problem;
     if (problem != null) {
@@ -158,7 +221,7 @@ class _PaySheetState extends State<PaySheet> {
     setState(() => _busy = true);
     final store = StoreScope.read(context);
     final nav = Navigator.of(context);
-    final note = _note.text.trim();
+    final note = _note.trim();
     try {
       if (_tag) {
         final t = await store.tag(widget.txn!.withAccount(_accountId), note);
@@ -204,7 +267,7 @@ class _PaySheetState extends State<PaySheet> {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final parsed = parseNote(_note.text, _paise);
+    final parsed = parseNote(_note, _paise);
     final t = widget.txn;
     final cta = _tag
         ? 'Save split'
@@ -314,7 +377,52 @@ class _PaySheetState extends State<PaySheet> {
                   const SizedBox(height: 12),
                   _Field(controller: _payee, label: 'Name (optional)', hint: 'Sharma Dhaba'),
                 ],
-                const SizedBox(height: 16),
+                const SizedBox(height: 20),
+                _Field(
+                  controller: _desc,
+                  focusNode: _noteFocus,
+                  label: 'What for',
+                  hint: 'Biryani night',
+                  autofocus: _tag,
+                ),
+                const SizedBox(height: 20),
+                Row(children: [
+                  const Expanded(child: SectionLabel('Split with')),
+                  if (_with.length > 1 || (_with.length == 1 && _with.first != meKey))
+                    _MiniToggle(
+                      options: const ['Equally', 'Custom'],
+                      selected: _custom ? 1 : 0,
+                      onChanged: (i) => setState(() => _custom = i == 1),
+                    ),
+                ]),
+                const SizedBox(height: 4),
+                _PeoplePicker(selected: _with, onToggle: _toggle, onAdd: _newPerson),
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 250),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: !_custom || _with.isEmpty
+                      ? const SizedBox(width: double.infinity)
+                      : Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: KCard(
+                            padding: const EdgeInsets.fromLTRB(14, 6, 10, 6),
+                            child: Column(children: [
+                              for (final k in _with)
+                                _AmountRow(
+                                  person: k == meKey ? const Person(meKey, 'You') : store.person(k),
+                                  controller: _fixedFor(k),
+                                  auto: parsed.shares.where((x) => x.person == k).firstOrNull?.paise ?? 0,
+                                ),
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(0, 6, 0, 8),
+                                child: Text('Leave a box empty to share what\'s left equally.', style: body(12, color: K.muted)),
+                              ),
+                            ]),
+                          ),
+                        ),
+                ),
+                const SizedBox(height: 20),
                 if (store.activeAccounts.isNotEmpty) ...[
                   SectionLabel(_recordOnly || _tag ? 'Paid from' : 'Paying from'),
                   AccountPicker(
@@ -322,8 +430,7 @@ class _PaySheetState extends State<PaySheet> {
                     noneLabel: _tag && _accountId == null ? 'No account' : null,
                     onChanged: (id) => setState(() => _accountId = id),
                   ),
-                  const SizedBox(height: 16),
-                ] else if (!_tag) ...[
+                ] else if (!_tag)
                   Pressable(
                     onTap: () async {
                       final id = await AccountEditor.open(context);
@@ -336,43 +443,6 @@ class _PaySheetState extends State<PaySheet> {
                       Text('Add an account to track what\'s left in it', style: body(13, weight: FontWeight.w500, color: K.lime)),
                     ]),
                   ),
-                  const SizedBox(height: 16),
-                ],
-                _Field(
-                  controller: _note,
-                  focusNode: _noteFocus,
-                  label: 'What & who',
-                  hint: 'biryani night ### me karan priya',
-                  mono: true,
-                  autofocus: _tag,
-                ),
-                const SizedBox(height: 8),
-                Text.rich(
-                  TextSpan(style: body(12, color: K.muted), children: [
-                    const TextSpan(text: 'After '),
-                    TextSpan(text: '###', style: mono(12, weight: FontWeight.w400)),
-                    const TextSpan(text: ' list names. Use '),
-                    TextSpan(text: 'name:120', style: mono(12, weight: FontWeight.w400)),
-                    const TextSpan(text: ' for an exact amount.'),
-                  ]),
-                ),
-                if (store.peopleList.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Wrap(spacing: 6, runSpacing: 6, children: [
-                    for (final p in [Person(meKey, 'me'), ...store.peopleList])
-                      Pressable(
-                        onTap: () => _addPerson(p.key),
-                        semanticLabel: 'Add ${p.name}',
-                        child: Container(
-                          height: 32,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: Border.all(color: K.line2)),
-                          child: Text('+ ${p.key == meKey ? 'me' : p.name}', style: body(13, weight: FontWeight.w500)),
-                        ),
-                      ),
-                  ]),
-                ],
                 const SizedBox(height: 16),
                 _Preview(parsed: parsed),
               ],
@@ -580,5 +650,182 @@ class _Dashed extends StatelessWidget {
             (i) => Container(width: 3, height: 1, margin: const EdgeInsets.only(right: 3), color: K.line2),
           ),
         ),
+      );
+}
+
+
+/// Avatars to tap in and out of a split, most frequent people first.
+class _PeoplePicker extends StatelessWidget {
+  const _PeoplePicker({required this.selected, required this.onToggle, required this.onAdd});
+  final List<String> selected;
+  final ValueChanged<String> onToggle;
+  final VoidCallback onAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = StoreScope.of(context);
+    final count = <String, int>{};
+    for (final e in store.entries) {
+      if (e.kind == 'split') count[e.person] = (count[e.person] ?? 0) + 1;
+    }
+    final known = [...store.peopleList]..sort((a, b) {
+        final c = (count[b.key] ?? 0).compareTo(count[a.key] ?? 0);
+        return c != 0 ? c : a.name.compareTo(b.name);
+      });
+    final people = [
+      const Person(meKey, 'You'),
+      ...known,
+      for (final k in selected)
+        if (k != meKey && !store.people.containsKey(k)) store.person(k),
+    ];
+    return SizedBox(
+      height: 92,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        children: [
+          for (final p in people) _PersonToggle(person: p, on: selected.contains(p.key), onTap: () => onToggle(p.key)),
+          Pressable(
+            onTap: onAdd,
+            semanticLabel: 'Add someone new',
+            child: SizedBox(
+              width: 70,
+              child: Column(children: [
+                Container(
+                  width: 54,
+                  height: 54,
+                  margin: const EdgeInsets.only(top: 6),
+                  decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: K.line2, width: 1.5)),
+                  child: const Icon(Icons.add_rounded, color: K.text),
+                ),
+                const SizedBox(height: 6),
+                Text('New', style: body(12, weight: FontWeight.w500, color: K.muted)),
+              ]),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PersonToggle extends StatelessWidget {
+  const _PersonToggle({required this.person, required this.on, required this.onTap});
+  final Person person;
+  final bool on;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Semantics(
+        selected: on,
+        child: Pressable(
+          onTap: onTap,
+          semanticLabel: person.name,
+          child: SizedBox(
+            width: 70,
+            child: Column(children: [
+              Stack(clipBehavior: Clip.none, children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  margin: const EdgeInsets.only(top: 6),
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: on ? K.lime : Colors.transparent, width: 2)),
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    opacity: on ? 1 : .45,
+                    child: Avatar(person, size: 44),
+                  ),
+                ),
+                Positioned(
+                  right: 0,
+                  top: 2,
+                  child: AnimatedScale(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutBack,
+                    scale: on ? 1 : 0,
+                    child: Container(
+                      width: 20,
+                      height: 20,
+                      decoration: BoxDecoration(color: K.lime, shape: BoxShape.circle, border: Border.all(color: K.bg, width: 2)),
+                      child: const Icon(Icons.check_rounded, size: 12, color: K.bg),
+                    ),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 4),
+              Text(person.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: body(12, weight: on ? FontWeight.w600 : FontWeight.w500, color: on ? K.text : K.muted)),
+            ]),
+          ),
+        ),
+      );
+}
+
+class _AmountRow extends StatelessWidget {
+  const _AmountRow({required this.person, required this.controller, required this.auto});
+  final Person person;
+  final TextEditingController controller;
+  final Paise auto;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(children: [
+          Avatar(person, size: 30),
+          const SizedBox(width: 10),
+          Expanded(child: Text(person.name, style: body(14, weight: FontWeight.w600))),
+          SizedBox(
+            width: 120,
+            child: TextField(
+              controller: controller,
+              keyboardType: rupeeKeyboard,
+              inputFormatters: rupeeInput,
+              textAlign: TextAlign.right,
+              style: mono(14, weight: FontWeight.w500),
+              decoration: InputDecoration(
+                isDense: true,
+                prefixIcon: Padding(
+                  padding: const EdgeInsets.only(left: 12, right: 4),
+                  child: Text('₹', style: mono(14, weight: FontWeight.w400, color: K.muted)),
+                ),
+                prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+                hintText: (auto / 100).toStringAsFixed(auto % 100 == 0 ? 0 : 2),
+                hintStyle: mono(14, weight: FontWeight.w400, color: K.faint),
+                filled: true,
+                fillColor: K.bg,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: K.line2)),
+                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: K.lime)),
+              ),
+            ),
+          ),
+        ]),
+      );
+}
+
+/// Small two-way switch, e.g. Equally / Custom.
+class _MiniToggle extends StatelessWidget {
+  const _MiniToggle({required this.options, required this.selected, required this.onChanged});
+  final List<String> options;
+  final int selected;
+  final ValueChanged<int> onChanged;
+  @override
+  Widget build(BuildContext context) => Container(
+        height: 34,
+        padding: const EdgeInsets.all(3),
+        margin: const EdgeInsets.only(bottom: 8),
+        decoration: BoxDecoration(color: K.surface, borderRadius: BorderRadius.circular(17), border: Border.all(color: K.line)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          for (final (i, o) in options.indexed)
+            Pressable(
+              onTap: () => onChanged(i),
+              semanticLabel: o,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: i == selected ? K.text : Colors.transparent, borderRadius: BorderRadius.circular(14)),
+                child: Text(o, style: body(12, weight: FontWeight.w600, color: i == selected ? K.bg : K.muted)),
+              ),
+            ),
+        ]),
       );
 }

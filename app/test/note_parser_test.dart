@@ -46,4 +46,31 @@ void main() {
   test('empty description gets a placeholder', () {
     expect(parseNote('### me rahul', 100).description, 'Untitled payment');
   });
+
+  group('drafts', () {
+    test('round trip keeps people, order and exact amounts', () {
+      final d = draftFromNote('chai ### me rahul:20 amit');
+      expect(d.description, 'chai');
+      expect(d.people, ['me', 'rahul', 'amit']);
+      expect(d.fixed, {'rahul': 2000});
+      expect(noteFromDraft(d.description, d.people, d.fixed), 'chai ### me rahul:20 amit');
+    });
+
+    test('just you is a personal note', () {
+      expect(noteFromDraft('shampoo', ['me'], {}), 'shampoo');
+      expect(noteFromDraft('shampoo', [], {}), 'shampoo');
+      expect(draftFromNote('shampoo').people, isEmpty);
+    });
+
+    test('decimal exact amounts survive', () {
+      final n = noteFromDraft('juice', ['me', 'rahul'], {'rahul': 4550});
+      expect(n, 'juice ### me rahul:45.50');
+      expect(parseNote(n, 10000).shares, [const Share('me', 5450), const Share('rahul', 4550)]);
+    });
+
+    test('names become keys', () {
+      expect(keyFromName('Rahul Kumar'), 'rahul.kumar');
+      expect(keyFromName('  Priya!  '), 'priya');
+    });
+  });
 }

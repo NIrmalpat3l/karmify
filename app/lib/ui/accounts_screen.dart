@@ -351,9 +351,9 @@ class RoundIconButton extends StatelessWidget {
       );
 }
 
-/// Chips to choose an account. With [noneLabel], one more chip stands for
-/// "no account".
-class AccountPicker extends StatelessWidget {
+/// A swipeable row of mini account cards. The chosen one lights up in its
+/// colour. With [noneLabel], one more card stands for "no account".
+class AccountPicker extends StatefulWidget {
   const AccountPicker({super.key, required this.selected, required this.onChanged, this.noneLabel, this.exclude});
   final int? selected;
   final ValueChanged<int?> onChanged;
@@ -361,58 +361,105 @@ class AccountPicker extends StatelessWidget {
   final int? exclude;
 
   @override
+  State<AccountPicker> createState() => _AccountPickerState();
+}
+
+class _AccountPickerState extends State<AccountPicker> {
+  final _selectedKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    // Bring the chosen card into view when it isn't the first one.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = _selectedKey.currentContext;
+      if (c != null) Scrollable.ensureVisible(c, alignment: .5, duration: const Duration(milliseconds: 300));
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
     final bal = store.accountBalance;
-    Widget chip({required bool on, required VoidCallback onTap, required Widget lead, required String label, String? sub}) => Pressable(
-          onTap: onTap,
-          semanticLabel: label,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            height: 44,
-            padding: const EdgeInsets.fromLTRB(6, 0, 14, 0),
-            decoration: BoxDecoration(
-              color: on ? K.text : K.surface,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: on ? K.text : K.line2),
+    final accounts = store.activeAccounts.where((a) => a.id != widget.exclude).toList();
+
+    Widget card({required bool on, required VoidCallback onTap, required Color tint, required IconData icon, required String title, String? sub, Key? key}) =>
+        Padding(
+          key: key,
+          padding: const EdgeInsets.only(right: 10),
+          child: Semantics(
+            selected: on,
+            child: Pressable(
+              semanticLabel: title,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                onTap();
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                width: 148,
+                height: 96,
+                padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+                decoration: BoxDecoration(
+                  color: on ? tint : K.surface,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: on ? tint : K.line2),
+                ),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(color: on ? K.bg.withValues(alpha: .12) : tint, borderRadius: BorderRadius.circular(9)),
+                      child: Icon(icon, size: 16, color: K.bg),
+                    ),
+                    const Spacer(),
+                    AnimatedScale(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutBack,
+                      scale: on ? 1 : 0,
+                      child: const Icon(Icons.check_circle_rounded, size: 20, color: K.bg),
+                    ),
+                  ]),
+                  const Spacer(),
+                  Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(14, weight: FontWeight.w700, color: on ? K.bg : K.text)),
+                  if (sub != null)
+                    Text(sub, maxLines: 1, style: mono(12, weight: FontWeight.w500, color: on ? K.bg.withValues(alpha: .75) : K.muted)),
+                ]),
+              ),
             ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              lead,
-              const SizedBox(width: 8),
-              Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(label, style: body(13, weight: FontWeight.w600, color: on ? K.bg : K.text)),
-                if (sub != null) Text(sub, style: mono(10, weight: FontWeight.w400, color: on ? K.bg.withValues(alpha: .7) : K.muted)),
-              ]),
-            ]),
           ),
         );
 
-    return Wrap(spacing: 6, runSpacing: 6, children: [
-      for (final a in store.activeAccounts)
-        if (a.id != exclude)
-          chip(
-            on: a.id == selected,
-            onTap: () {
-              HapticFeedback.selectionClick();
-              onChanged(a.id);
-            },
-            lead: AccountBadge(a, size: 32),
-            label: a.label,
-            sub: '${(bal[a.id] ?? 0) < 0 ? '−' : ''}${inr(bal[a.id] ?? 0)}',
-          ),
-      if (noneLabel != null)
-        chip(
-          on: selected == null,
-          onTap: () => onChanged(null),
-          lead: Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(color: K.chip, borderRadius: BorderRadius.circular(10)),
-            child: const Icon(Icons.block_rounded, size: 16, color: K.muted),
-          ),
-          label: noneLabel!,
-        ),
-    ]);
+    return SizedBox(
+      height: 96,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        children: [
+          for (final a in accounts)
+            card(
+              key: a.id == widget.selected ? _selectedKey : null,
+              on: a.id == widget.selected,
+              onTap: () => widget.onChanged(a.id),
+              tint: K.avatar(a.color),
+              icon: accountIcon(a.kind),
+              title: a.last4 == null || a.last4!.isEmpty ? a.name : '${a.name} ••${a.last4}',
+              sub: '${(bal[a.id] ?? 0) < 0 ? '−' : ''}${inr(bal[a.id] ?? 0)}',
+            ),
+          if (widget.noneLabel != null)
+            card(
+              key: widget.selected == null ? _selectedKey : null,
+              on: widget.selected == null,
+              onTap: () => widget.onChanged(null),
+              tint: K.muted,
+              icon: Icons.block_rounded,
+              title: widget.noneLabel!,
+            ),
+        ],
+      ),
+    );
   }
 }
 
