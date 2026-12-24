@@ -6,6 +6,7 @@ import '../core/money.dart';
 import '../core/note_parser.dart';
 import '../data/models.dart';
 import '../data/store.dart';
+import 'category_ui.dart';
 import 'theme.dart';
 
 /// Gives screens access to the store and rebuilds them when it changes.
@@ -285,7 +286,9 @@ class TxnTile extends StatelessWidget {
         ?via,
         showTime ? clock(t.at) : relTime(t.at),
       ].join(' · ');
-      icon = !t.isDebit ? Icons.south_west_rounded : (t.tagged ? Icons.call_split_rounded : Icons.edit_note_rounded);
+      icon = !t.isDebit
+          ? Icons.south_west_rounded
+          : (!t.tagged ? Icons.edit_note_rounded : (t.category != null ? categoryIcon(t.category!) : Icons.call_split_rounded));
       mark = !t.isDebit ? K.blue : (t.tagged ? K.lime : K.coral);
       sign = t.isDebit ? '−' : '+';
       amountColor = t.isDebit ? K.text : K.blue;

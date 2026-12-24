@@ -26,7 +26,8 @@ class UpiQr {
   final String name;
   final Paise? amount;
   final bool merchant; // the QR carries a merchant code
-  const UpiQr(this.vpa, this.name, this.amount, this.merchant);
+  final String? mcc; // merchant category code, e.g. "5812" for restaurants
+  const UpiQr(this.vpa, this.name, this.amount, this.merchant, {this.mcc});
 }
 
 /// Reads the reply a UPI app sends back, e.g.
@@ -72,6 +73,7 @@ UpiQr? parseUpiQr(String raw) {
     name == null || name.isEmpty ? pa : name,
     am == null ? null : parseRupees(am),
     mc != null && mc.isNotEmpty && mc != '0000',
+    mcc: mc == null || mc.isEmpty || mc == '0000' ? null : mc,
   );
 }
 

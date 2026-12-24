@@ -37,6 +37,7 @@ void main() {
       expect(q.name, 'Sharma Dhaba');
       expect(q.amount, 90000);
       expect(q.merchant, true);
+      expect(q.mcc, '5812');
     });
 
     test('personal QR without name', () {

@@ -1,3 +1,4 @@
+import '../core/categories.dart';
 import '../core/money.dart';
 
 /// What a transaction is.
@@ -25,6 +26,7 @@ class Txn {
   final TxnKind kind;
   final int? accountId; // money left (or, for income, arrived in) this account
   final int? toAccountId; // transfers only
+  final SpendCategory? category; // payments only
 
   const Txn({
     this.id,
@@ -44,6 +46,7 @@ class Txn {
     this.kind = TxnKind.payment,
     this.accountId,
     this.toAccountId,
+    this.category,
   });
 
   bool get tagged => note != null;
@@ -72,6 +75,7 @@ class Txn {
         'kind': kind.name,
         'account_id': accountId,
         'to_account_id': toAccountId,
+        'category': category?.name,
       };
 
   static Txn fromRow(Map<String, Object?> r) => Txn(
@@ -92,14 +96,16 @@ class Txn {
         kind: TxnKind.values.asNameMap()[r['kind'] as String? ?? ''] ?? (r['debit'] == 1 ? TxnKind.payment : TxnKind.income),
         accountId: r['account_id'] as int?,
         toAccountId: r['to_account_id'] as int?,
+        category: SpendCategory.byName(r['category'] as String?),
       );
 
-  Txn copyWith({String? note, Paise? myShare, String? via, String? counterparty, String? vpa}) => _copy(note: note, myShare: myShare, via: via, counterparty: counterparty, vpa: vpa);
+  Txn copyWith({String? note, Paise? myShare, String? via, String? counterparty, String? vpa, SpendCategory? category}) =>
+      _copy(note: note, myShare: myShare, via: via, counterparty: counterparty, vpa: vpa, category: category);
 
   /// Same transaction, moved to another account (null: no account).
   Txn withAccount(int? id) => _copy(accountId: () => id);
 
-  Txn _copy({String? note, Paise? myShare, String? via, String? counterparty, String? vpa, int? Function()? accountId}) => Txn(
+  Txn _copy({String? note, Paise? myShare, String? via, String? counterparty, String? vpa, int? Function()? accountId, SpendCategory? category}) => Txn(
         id: id,
         at: at,
         amount: amount,
@@ -117,6 +123,7 @@ class Txn {
         kind: kind,
         accountId: accountId != null ? accountId() : this.accountId,
         toAccountId: toAccountId,
+        category: category ?? this.category,
       );
 }
 
@@ -221,7 +228,8 @@ class PendingPayment {
   final DateTime startedAt;
   final String? via; // UPI app label
   final int? accountId;
-  const PendingPayment(this.amount, this.note, this.payee, this.vpa, this.startedAt, {this.via, this.accountId});
+  final SpendCategory? category;
+  const PendingPayment(this.amount, this.note, this.payee, this.vpa, this.startedAt, {this.via, this.accountId, this.category});
 
   Map<String, Object?> toJson() => {
         'amount': amount,
@@ -231,10 +239,12 @@ class PendingPayment {
         'at': startedAt.millisecondsSinceEpoch,
         'via': via,
         'account': accountId,
+        'category': category?.name,
       };
   static PendingPayment fromJson(Map<String, dynamic> j) => PendingPayment(
       j['amount'] as int, j['note'] as String, j['payee'] as String, j['vpa'] as String,
       DateTime.fromMillisecondsSinceEpoch(j['at'] as int),
       via: j['via'] as String?,
-      accountId: j['account'] as int?);
+      accountId: j['account'] as int?,
+      category: SpendCategory.byName(j['category'] as String?));
 }
