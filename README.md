@@ -23,7 +23,7 @@ Store, not because anything was found. Karmify asks for no sensitive
 permissions (no SMS, contacts, camera or notifications), so Android's fraud
 protection doesn't block it.
 
-> Version 0.2.0. It's signed with a development key: updates install over it,
+> Version 0.3.0. It's signed with a development key: updates install over it,
 > but a future Play Store version would need a fresh install. See
 > [CHANGELOG.md](CHANGELOG.md) for what changed.
 
@@ -32,7 +32,12 @@ protection doesn't block it.
 **1. Scan and pay.** Tap the lime button and scan a shop's UPI QR. Karmify reads
 the vendor's name and UPI ID (and the amount, if the QR has one).
 
-**2. Say who it was for.** Add a note after `###`:
+**2. Say what it was for and who was in.** Type what it was for, then tap
+your friends' avatars. Split equally or set custom amounts. Karmify picks a
+category (food, groceries, transport, bills...) from your words and the shop's
+QR, and you can change it with one tap.
+
+Prefer typing? Write the names after `###` in the description:
 
 | Note | Means |
 |---|---|
@@ -50,9 +55,9 @@ with your PIN there. When it reports success, the split is saved straight away.
 record a payment you made in another app, or in cash. If a UPI app doesn't say
 clearly whether a payment went through, Karmify asks you on Home.
 
-**5. Settle up.** The People tab shows each balance, with buttons to remind
-someone on WhatsApp, pay what you owe, or mark it settled. When you mark it
-settled you can pick the account the money went into.
+**5. Settle up.** The People tab lists what everyone owes. Tap someone to
+see every payment you shared, remind them on WhatsApp, pay what you owe, or
+settle up (and pick the account the money went into).
 
 **6. Know what's in each account.** On the Accounts tab, add your bank accounts,
 cash, wallets and credit cards with their current balance. Each payment comes
@@ -64,7 +69,11 @@ date. You can also:
 - Open an account to see its balance, this month's in and out, and every
   transaction in it.
 
-Tap any payment to change its split or account, or delete it.
+Tap any payment to change its split, category or account, or delete it.
+
+**7. See where it went.** Activity shows each month's transactions by date.
+Switch to **Spending** to see the month's total next to last month's, and a
+bar per category. Tap a category to see its payments.
 
 ## Privacy
 
@@ -87,14 +96,14 @@ Requires Flutter 3.35+ and the Android SDK.
 
 ```
 cd app
-flutter test                     # note, UPI and account balance tests
+flutter test                     # note, UPI, category and balance tests
 flutter run                      # on a connected phone with USB debugging
 flutter build apk --release --split-per-abi
 ```
 
 ```
 app/        Flutter app
-  lib/core/       note parser (### syntax), account balances, money helpers
+  lib/core/       note parser (### syntax), categories, account balances, money
   lib/data/       local SQLite database and app logic
   lib/platform/   UPI apps and QR scanner bridges
   lib/ui/         screens
