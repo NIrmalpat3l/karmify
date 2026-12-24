@@ -5,16 +5,66 @@ import 'accounts_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-class ActivityScreen extends StatelessWidget {
-  const ActivityScreen({super.key});
+const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-  static const _months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/// "‹  December 2026  ›" with the arrows stopping at the first month that has
+/// data and at this month.
+class MonthSwitcher extends StatelessWidget {
+  const MonthSwitcher({super.key, required this.month, required this.first, required this.onChanged});
+  final DateTime month;
+  final DateTime first;
+  final ValueChanged<DateTime> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final canBack = month.isAfter(DateTime(first.year, first.month));
+    final canNext = month.isBefore(DateTime(now.year, now.month));
+    Widget arrow(IconData icon, String label, bool on, int step) => Opacity(
+          opacity: on ? 1 : .3,
+          child: RoundIconButton(
+            icon: icon,
+            label: label,
+            onTap: on ? () => onChanged(DateTime(month.year, month.month + step)) : () {},
+          ),
+        );
+    return Row(children: [
+      Expanded(
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          transitionBuilder: (c, a) => FadeTransition(opacity: a, child: c),
+          child: Column(
+            key: ValueKey(month),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(monthNames[month.month - 1], style: display(30)),
+              Text('${month.year}', style: mono(13, weight: FontWeight.w400, color: K.muted)),
+            ],
+          ),
+        ),
+      ),
+      arrow(Icons.chevron_left_rounded, 'Previous month', canBack, -1),
+      const SizedBox(width: 8),
+      arrow(Icons.chevron_right_rounded, 'Next month', canNext, 1),
+    ]);
+  }
+}
+
+class ActivityScreen extends StatefulWidget {
+  const ActivityScreen({super.key});
+  @override
+  State<ActivityScreen> createState() => _ActivityScreenState();
+}
+
+class _ActivityScreenState extends State<ActivityScreen> {
+  late DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
 
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final now = DateTime.now();
-    final s = store.monthStats(now);
+    final s = store.monthStats(_month);
+    final txns = store.txns.where((t) => t.at.year == _month.year && t.at.month == _month.month).toList();
+    final first = store.txns.isEmpty ? _month : store.txns.last.at;
 
     Widget stat(String label, Paise v, {Color color = K.text}) => Expanded(
           child: KCard(
@@ -31,7 +81,7 @@ class ActivityScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
       children: [
-        Rise(child: Text(_months[now.month - 1], style: display(30))),
+        Rise(child: MonthSwitcher(month: _month, first: first, onChanged: (m) => setState(() => _month = m))),
         const SizedBox(height: 18),
         Rise(
           delay: stagger(1, stepMs: 60),
@@ -43,27 +93,17 @@ class ActivityScreen extends StatelessWidget {
             stat('Fronted', s.fronted, color: K.lime),
           ]),
         ),
-        const SizedBox(height: 14),
-        Rise(
-          delay: stagger(2, stepMs: 60),
-          child: Text(
-            'Every payment is stored once. The part you paid for others becomes what they owe you, so nothing is entered twice.',
-            style: body(13, color: K.muted, height: 1.5),
-          ),
-        ),
-        const SizedBox(height: 8),
-        if (store.txns.isEmpty)
+        if (txns.isEmpty)
           Padding(
-            padding: const EdgeInsets.only(top: 40),
-            child: Center(child: Text('No payments yet', style: body(14, color: K.muted))),
+            padding: const EdgeInsets.only(top: 48),
+            child: Center(child: Text('Nothing in ${monthNames[_month.month - 1]}', style: body(14, color: K.muted))),
+          )
+        else
+          Rise(
+            key: ValueKey(_month),
+            delay: stagger(2, stepMs: 60),
+            child: TxnDayList(txns, onTap: (t) => openTxn(context, t)),
           ),
-        Rise(
-          delay: stagger(3, stepMs: 60),
-          child: Column(children: [
-            for (final t in store.txns)
-              TxnTile(t, onTap: () => openTxn(context, t)),
-          ]),
-        ),
       ],
     );
   }

@@ -285,8 +285,8 @@ class _PaySheetState extends State<PaySheet> {
                       focusNode: _amountFocus,
                       readOnly: _tag,
                       autofocus: !_tag && !widget.scanOnOpen,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+                      keyboardType: rupeeKeyboard,
+                      inputFormatters: rupeeInput,
                       style: display(60),
                       decoration: InputDecoration(
                         border: InputBorder.none,
