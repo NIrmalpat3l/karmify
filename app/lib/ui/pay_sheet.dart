@@ -255,7 +255,31 @@ class _PaySheetState extends State<PaySheet> {
         FocusScope.of(context).unfocus();
         final app = await UpiPicker.show(context, amount: _paise, payee: payee, lastUsed: store.lastUpiApp);
         if (app == null || !mounted) return;
-        final qrRaw = _qr != null && _qr!.vpa == vpa ? _qr!.raw : null;
+        // Banks decline payments to a personal UPI ID when another app starts
+        // them, even after the PIN. So for people, Karmify copies the UPI ID
+        // and opens the app; the payment is made there and confirmed on Home.
+        final merchant = _qr != null && _qr!.vpa == vpa && _qr!.merchant;
+        if (!merchant) {
+          final opened = await store.payInsideApp(
+            amount: _paise,
+            note: note,
+            payee: payee,
+            vpa: vpa,
+            app: app,
+            accountId: _accountId,
+            category: _category,
+          );
+          if (!mounted) return;
+          toast(
+            context,
+            opened
+                ? 'UPI ID copied. Pay ${inr(_paise)} in ${app.label}, then come back.'
+                : 'Couldn\'t open ${app.label}. Open it yourself; the UPI ID is copied.',
+          );
+          nav.pop();
+          return;
+        }
+        final qrRaw = _qr!.raw;
         final r = await store.startUpiPayment(
           amount: _paise,
           note: note,
@@ -340,7 +364,9 @@ class _PaySheetState extends State<PaySheet> {
         ? 'Save split'
         : _recordOnly
             ? 'Record ${inr(_paise)}'
-            : 'Pay ${inr(_paise)} with UPI app';
+            : _qr != null && _qr!.merchant && _qr!.vpa == _vpa.text.trim()
+                ? 'Pay ${inr(_paise)} with UPI app'
+                : 'Pay ${inr(_paise)} in UPI app';
 
     return Scaffold(
       body: SafeArea(
