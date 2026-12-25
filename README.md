@@ -23,7 +23,7 @@ Store, not because anything was found. Karmify asks for no sensitive
 permissions (no SMS, contacts, camera or notifications), so Android's fraud
 protection doesn't block it.
 
-> Version 0.3.0. It's signed with a development key: updates install over it,
+> Version 0.3.1. It's signed with a development key: updates install over it,
 > but a future Play Store version would need a fresh install. See
 > [CHANGELOG.md](CHANGELOG.md) for what changed.
 

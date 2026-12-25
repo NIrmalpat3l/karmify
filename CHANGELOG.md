@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.1: Payments that banks were declining
+
+- **Fixed "UPI system is facing some technical issue".** Karmify added its own
+  transaction reference to every payment link. On a personal UPI ID that makes
+  banks treat the payment as a merchant request, and they fail it. Payments to
+  a typed UPI ID now use the plain person-to-person form.
+- **Scanned QRs are passed on exactly as printed.** Karmify used to rebuild
+  the link and drop the shop's merchant code, reference and signature. Now only
+  a missing amount or note is added, and signed QRs are never changed.
+- **If an app still declines,** Karmify offers to open that app so you pay
+  inside it. The UPI ID is copied for you, and Home asks afterwards whether the
+  payment went through.
+
 ## 0.3.0: Categories and spending
 
 - **Categories.** Every payment gets one: food, groceries, transport,

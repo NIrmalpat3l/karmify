@@ -60,6 +60,20 @@ class MainActivity : FlutterActivity() {
                         result.error("NO_APP", e.message, null)
                     }
                 }
+                "open" -> {
+                    val pkg = call.argument<String>("package")
+                    val launch = pkg?.let { packageManager.getLaunchIntentForPackage(it) }
+                    if (launch == null) {
+                        result.success(false)
+                    } else {
+                        try {
+                            startActivity(launch)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.success(false)
+                        }
+                    }
+                }
                 else -> result.notImplemented()
             }
         }

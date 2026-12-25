@@ -255,7 +255,17 @@ class _PaySheetState extends State<PaySheet> {
         FocusScope.of(context).unfocus();
         final app = await UpiPicker.show(context, amount: _paise, payee: payee, lastUsed: store.lastUpiApp);
         if (app == null || !mounted) return;
-        final r = await store.startUpiPayment(amount: _paise, note: note, payee: payee, vpa: vpa, app: app, accountId: _accountId, category: _category);
+        final qrRaw = _qr != null && _qr!.vpa == vpa ? _qr!.raw : null;
+        final r = await store.startUpiPayment(
+          amount: _paise,
+          note: note,
+          payee: payee,
+          vpa: vpa,
+          app: app,
+          accountId: _accountId,
+          category: _category,
+          qrRaw: qrRaw,
+        );
         if (!mounted) return;
         switch (r.status) {
           case UpiStatus.success:
@@ -263,7 +273,20 @@ class _PaySheetState extends State<PaySheet> {
           case UpiStatus.cancelled:
             toast(context, 'Payment cancelled. Nothing was saved.');
           case UpiStatus.failure:
-            toast(context, '${app.label} says the payment failed. Nothing was saved.');
+            final manual = await _declined(app, merchant: _qr?.merchant ?? false);
+            if (!manual || !mounted) return;
+            final opened = await store.payInsideApp(
+              amount: _paise,
+              note: note,
+              payee: payee,
+              vpa: vpa,
+              app: app,
+              accountId: _accountId,
+              category: _category,
+            );
+            if (!mounted) return;
+            if (!opened) toast(context, 'Couldn\'t open ${app.label}. Open it yourself; the UPI ID is copied.');
+            nav.pop();
           case UpiStatus.submitted:
           case UpiStatus.unknown:
             if (r.txn != null) {
@@ -276,6 +299,36 @@ class _PaySheetState extends State<PaySheet> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// Asked when the UPI app declines. True: pay inside that app by hand.
+  Future<bool> _declined(UpiApp app, {required bool merchant}) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: K.surface,
+        title: Text('${app.label} declined it', style: display(20)),
+        content: Text(
+          merchant
+              ? 'Nothing was saved. If money left your account, it comes back on its own, usually within 30 minutes.\n\n'
+                  'You can pay inside ${app.label} instead: Karmify copies the UPI ID and opens the app. '
+                  'Come back afterwards and Home will ask if it went through.'
+              : 'Nothing was saved. If money left your account, it comes back on its own, usually within 30 minutes.\n\n'
+                  'Some banks block payments to a personal UPI ID when another app starts them. '
+                  'Pay inside ${app.label} instead: Karmify copies the UPI ID and opens the app. '
+                  'Come back afterwards and Home will ask if it went through.',
+          style: body(14, color: K.muted, height: 1.45),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('Not now', style: body(14, color: K.muted))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text('Open ${app.label}', style: body(14, color: K.lime, weight: FontWeight.w600)),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
   }
 
   @override
