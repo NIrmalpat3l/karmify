@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../core/categories.dart';
 import '../core/ledger.dart';
@@ -271,6 +272,7 @@ class Store extends ChangeNotifier {
     UpiApp? app,
     int? accountId,
     SpendCategory? category,
+    String? qrRaw,
   }) async {
     final p = PendingPayment(amount, note, payee, vpa, DateTime.now(), via: app?.label, accountId: accountId, category: category);
     await _db.setMeta('pending', jsonEncode(p.toJson()));
@@ -281,8 +283,7 @@ class Store extends ChangeNotifier {
     pending = p;
     notifyListeners();
 
-    final ref = 'KMF${DateTime.now().millisecondsSinceEpoch}';
-    final uri = Upi.payUri(vpa: vpa, name: payee, amount: amount, note: parseNote(note, amount).description, ref: ref);
+    final uri = Upi.payUri(vpa: vpa, name: payee, amount: amount, note: parseNote(note, amount).description, qrRaw: qrRaw);
     final r = await Upi.payWith(app, uri);
     switch (r.status) {
       case UpiStatus.success:
@@ -316,6 +317,26 @@ class Store extends ChangeNotifier {
     if (p == null) return null;
     await _db.setMeta('pending', null);
     return recordManual(amount: p.amount, note: p.note, payee: p.payee, vpa: p.vpa, via: p.via ?? 'UPI', at: p.startedAt, accountId: p.accountId, category: p.category);
+  }
+
+  /// Fallback when a UPI app refuses a payment started from Karmify: copy the
+  /// UPI ID, open [app] so the user pays inside it, and keep the payment
+  /// waiting so Home asks whether it went through.
+  Future<bool> payInsideApp({
+    required Paise amount,
+    required String note,
+    required String payee,
+    required String vpa,
+    required UpiApp app,
+    int? accountId,
+    SpendCategory? category,
+  }) async {
+    final p = PendingPayment(amount, note, payee, vpa, DateTime.now(), via: app.label, accountId: accountId, category: category);
+    await _db.setMeta('pending', jsonEncode(p.toJson()));
+    pending = p;
+    notifyListeners();
+    await Clipboard.setData(ClipboardData(text: vpa));
+    return Upi.open(app);
   }
 
   Future<void> dropPending() async {
