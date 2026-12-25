@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.2: Paying people inside the UPI app
+
+- **Payments to people now happen inside the UPI app.** Banks decline a
+  payment to a personal UPI ID when another app starts it, even after you
+  enter your PIN (0.3.1 still hit this). For a typed or personal UPI ID,
+  Karmify now saves your split, copies the UPI ID and opens the app you pick.
+  Paste the ID there and pay; when you come back, Home asks whether it went
+  through.
+- **Shop QRs are unchanged.** A scanned merchant QR is still paid straight
+  from Karmify.
+
 ## 0.3.1: Payments that banks were declining
 
 - **Fixed "UPI system is facing some technical issue".** Karmify added its own

@@ -23,7 +23,7 @@ Store, not because anything was found. Karmify asks for no sensitive
 permissions (no SMS, contacts, camera or notifications), so Android's fraud
 protection doesn't block it.
 
-> Version 0.3.1. It's signed with a development key: updates install over it,
+> Version 0.3.2. It's signed with a development key: updates install over it,
 > but a future Play Store version would need a fresh install. See
 > [CHANGELOG.md](CHANGELOG.md) for what changed.
 
@@ -48,8 +48,12 @@ Prefer typing? Write the names after `###` in the description:
 | `shampoo` | no `###`: just yours |
 
 **3. Pick any UPI app.** A "Pay with" sheet lists every UPI app on your phone
-(GPay, PhonePe, Paytm, super.money, PayZapp, your bank's app...). You confirm
-with your PIN there. When it reports success, the split is saved straight away.
+(GPay, PhonePe, Paytm, super.money, PayZapp, your bank's app...).
+- **Shop QR:** the payment opens in that app with everything filled in. You
+  confirm with your PIN, and the split is saved when it reports success.
+- **A person's UPI ID:** Karmify copies the UPI ID and opens the app. Paste it,
+  pay there, and come back: Home asks whether it went through. (Banks decline
+  payments to people when another app starts them, so this step is manual.)
 
 **4. Paid somewhere else?** Choose **Already paid** on the same screen to
 record a payment you made in another app, or in cash. If a UPI app doesn't say
@@ -83,9 +87,9 @@ Google's, so the app doesn't need camera permission either.
 
 ## Good to know
 
-- UPI apps sometimes limit payments to **personal** UPI IDs when another app
-  starts them. Shop QRs usually go through fine. If an app declines, try
-  another, or use **Already paid** to record it.
+- Banks decline payments to **personal** UPI IDs started from another app,
+  even after the PIN. That's why Karmify sends you into the UPI app to pay
+  people. If a shop payment is declined too, Karmify offers the same route.
 - Payments made outside Karmify aren't picked up on their own; add them with
   **Already paid**.
 - Android only. iOS doesn't let apps hand payments to other UPI apps this way.
