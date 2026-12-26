@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/money.dart';
+import '../data/models.dart';
 import 'done_screen.dart';
 import 'accounts_screen.dart';
 import 'pay_sheet.dart';
@@ -25,7 +26,10 @@ class HomeScreen extends StatelessWidget {
       children: [
         Rise(delay: next(), child: const _Header()),
         const SizedBox(height: 18),
-        if (store.pending != null) ...[Rise(delay: next(), child: const _PendingCard()), const SizedBox(height: 12)],
+        for (final p in store.waiting) ...[
+          Rise(key: ValueKey(p.startedAt), delay: next(), child: KCard(child: WentThrough(p))),
+          const SizedBox(height: 12),
+        ],
         if (empty)
           Rise(delay: next(), child: const _EmptyCard())
         else ...[
@@ -243,39 +247,46 @@ class _UntaggedCard extends StatelessWidget {
   }
 }
 
-class _PendingCard extends StatelessWidget {
-  const _PendingCard();
+/// Asks whether a payment handed to a UPI app went through. Used on Home and
+/// in the sheet shown when you come back from that app.
+class WentThrough extends StatelessWidget {
+  const WentThrough(this.payment, {super.key, this.onAnswer});
+  final PendingPayment payment;
+  final VoidCallback? onAnswer;
+
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final p = store.pending!;
-    return KCard(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          const BlinkDot(color: K.lime),
-          const SizedBox(width: 6),
-          Text('Did this payment go through?', style: body(12, weight: FontWeight.w600, color: K.lime)),
-        ]),
-        const SizedBox(height: 4),
-        Text('${inr(p.amount)} to ${p.payee}', style: body(15, weight: FontWeight.w600)),
-        const SizedBox(height: 2),
-        Text('${p.via ?? 'The UPI app'} didn\'t say whether it worked. Check the app, then tell Karmify.', style: body(12, color: K.muted, height: 1.4)),
-        const SizedBox(height: 12),
-        Row(children: [
-          Expanded(
-            child: Pill('It didn\'t', style: PillStyle.ghost, expand: true, onTap: () => store.dropPending()),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Pill('It went through', expand: true, onTap: () async {
-              final nav = Navigator.of(context);
-              final t = await store.confirmPending();
-              if (t != null) nav.push(DoneScreen.route(t, label: 'Split saved'));
-            }),
-          ),
-        ]),
+    final p = payment;
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        const BlinkDot(color: K.lime),
+        const SizedBox(width: 6),
+        Text('Did this payment go through?', style: body(12, weight: FontWeight.w600, color: K.lime)),
       ]),
-    );
+      const SizedBox(height: 4),
+      Text('${inr(p.amount)} to ${p.payee}', style: body(15, weight: FontWeight.w600)),
+      const SizedBox(height: 2),
+      Text('${relTime(p.startedAt)} · ${p.via ?? 'UPI'}. It\'s listed once you confirm it.', style: body(12, color: K.muted, height: 1.4)),
+      const SizedBox(height: 12),
+      Row(children: [
+        Expanded(
+          child: Pill('It didn\'t', style: PillStyle.ghost, expand: true, onTap: () {
+            onAnswer?.call();
+            store.dropPending(p);
+          }),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Pill('It went through', expand: true, onTap: () async {
+            final nav = Navigator.of(context);
+            onAnswer?.call();
+            final t = await store.confirmPending(p);
+            nav.push(DoneScreen.route(t, label: 'Split saved'));
+          }),
+        ),
+      ]),
+    ]);
   }
 }
 

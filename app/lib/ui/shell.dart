@@ -17,16 +17,19 @@ class Shell extends StatefulWidget {
   State<Shell> createState() => _ShellState();
 }
 
-class _ShellState extends State<Shell> {
+class _ShellState extends State<Shell> with WidgetsBindingObserver {
   int _tab = 0;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // After the first frame, so there's a screen to open the receipt on.
     WidgetsBinding.instance.addPostFrameCallback((_) => ShareInbox.listen(
           onReading: () {
-            if (mounted) toast(context, 'Reading your receipt…');
+            if (!mounted) return;
+            StoreScope.read(context).askAbout = null; // the receipt answers it
+            toast(context, 'Reading your receipt…');
           },
           onReceipt: (lines) {
             if (mounted) handleSharedReceipt(context, lines);
@@ -34,8 +37,34 @@ class _ShellState extends State<Shell> {
         ));
   }
 
+  /// Back from the UPI app: ask right away, so the payment gets listed.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    // A shared receipt also brings Karmify forward; let it arrive first.
+    Future.delayed(const Duration(milliseconds: 600), () {
+      if (!mounted) return;
+      final store = StoreScope.read(context);
+      final p = store.askAbout;
+      if (p == null) return;
+      store.askAbout = null;
+      showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: K.surface,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+        builder: (sheet) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+            child: WentThrough(p, onAnswer: () => Navigator.pop(sheet)),
+          ),
+        ),
+      );
+    });
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     ShareInbox.stop();
     super.dispose();
   }

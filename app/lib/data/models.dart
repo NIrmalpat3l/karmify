@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../core/categories.dart';
 import '../core/money.dart';
 
@@ -127,6 +129,18 @@ class Txn {
       );
 }
 
+/// The two top lines of a payment's card: who was paid (the name from the QR
+/// or receipt) and, smaller, what you wrote. With no name, what you wrote
+/// moves up.
+({String title, String? about}) paymentTitle(Txn t) {
+  final note = t.note ?? '';
+  final cut = note.indexOf('###');
+  final about = (cut < 0 ? note : note.substring(0, cut)).trim();
+  final name = [t.counterparty, t.vpa].map((s) => s?.trim() ?? '').firstWhere((s) => s.isNotEmpty, orElse: () => '');
+  if (name.isEmpty) return (title: about.isEmpty ? 'Payment' : about, about: null);
+  return (title: name, about: about.isEmpty || about.toLowerCase() == name.toLowerCase() ? null : about);
+}
+
 enum AccountKind {
   bank('Bank', 'Savings or current account'),
   cash('Cash', 'Money in your wallet'),
@@ -241,6 +255,14 @@ class PendingPayment {
         'account': accountId,
         'category': category?.name,
       };
+  /// Reads the saved list. Before 0.4.0 only one payment was kept, as a map.
+  static List<PendingPayment> decodeList(String? raw) => switch (raw == null ? null : jsonDecode(raw)) {
+        final Map<String, dynamic> one => [fromJson(one)],
+        final List<dynamic> many => [for (final m in many) fromJson(m as Map<String, dynamic>)],
+        _ => const [],
+      };
+  static String encodeList(List<PendingPayment> all) => jsonEncode([for (final p in all) p.toJson()]);
+
   static PendingPayment fromJson(Map<String, dynamic> j) => PendingPayment(
       j['amount'] as int, j['note'] as String, j['payee'] as String, j['vpa'] as String,
       DateTime.fromMillisecondsSinceEpoch(j['at'] as int),

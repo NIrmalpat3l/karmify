@@ -354,8 +354,9 @@ class RoundIconButton extends StatelessWidget {
 /// A swipeable row of mini account cards. The chosen one lights up in its
 /// colour. With [noneLabel], one more card stands for "no account".
 class AccountPicker extends StatefulWidget {
-  const AccountPicker({super.key, required this.selected, required this.onChanged, this.noneLabel, this.exclude});
+  const AccountPicker({super.key, required this.selected, required this.onChanged, this.noneLabel, this.exclude, this.hide = const {}});
   final int? selected;
+  final Set<AccountKind> hide; // kinds that can't be used here
   final ValueChanged<int?> onChanged;
   final String? noneLabel;
   final int? exclude;
@@ -381,7 +382,7 @@ class _AccountPickerState extends State<AccountPicker> {
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
     final bal = store.accountBalance;
-    final accounts = store.activeAccounts.where((a) => a.id != widget.exclude).toList();
+    final accounts = store.activeAccounts.where((a) => a.id != widget.exclude && !widget.hide.contains(a.kind)).toList();
 
     Widget card({required bool on, required VoidCallback onTap, required Color tint, required IconData icon, required String title, String? sub, Key? key}) =>
         Padding(

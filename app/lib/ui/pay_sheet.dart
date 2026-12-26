@@ -84,11 +84,28 @@ class _PaySheetState extends State<PaySheet> {
   late bool _recordOnly = widget.alreadyPaid;
   late bool _editPayee = widget.receipt != null && _payee.text.isEmpty;
   bool _busy = false;
+  bool _hasPersonApp = false;
   int? _accountId;
   bool _accountSet = false;
   UpiQr? _qr; // vendor read from a scanned QR
 
   bool get _tag => widget.mode == SheetMode.tag;
+
+  /// Paying a person now, rather than a shop or something already paid.
+  bool get _toPerson => !_tag && !_recordOnly && !(_qr != null && _qr!.merchant && _qr!.vpa == _vpa.text.trim());
+
+  /// UPI can't pay from cash, and a credit card can only pay shops.
+  Set<AccountKind> get _hidden => _tag || _recordOnly
+      ? const {}
+      : {AccountKind.cash, if (_toPerson) AccountKind.card};
+
+  /// The chosen account, or the first usable one if that kind can't pay here.
+  int? get _account {
+    final store = StoreScope.read(context);
+    final a = store.account(_accountId);
+    if (a == null || !_hidden.contains(a.kind)) return _accountId;
+    return store.activeAccounts.where((x) => !_hidden.contains(x.kind)).firstOrNull?.id;
+  }
 
   static String _rupees(Paise p) => p % 100 == 0 ? '${p ~/ 100}' : (p / 100).toStringAsFixed(2);
 
@@ -102,6 +119,11 @@ class _PaySheetState extends State<PaySheet> {
       c.addListener(() => setState(() {}));
     }
     _desc.addListener(_onDesc);
+    if (!_tag) {
+      Upi.personApp().then((a) {
+        if (mounted && a != null) setState(() => _hasPersonApp = true);
+      }, onError: (_) {});
+    }
     if (widget.scanOnOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(milliseconds: 350), _scan));
     }
@@ -255,7 +277,7 @@ class _PaySheetState extends State<PaySheet> {
     final note = _note.trim();
     try {
       if (_tag) {
-        final t = await store.tag(widget.txn!.withAccount(_accountId), note, category: _category);
+        final t = await store.tag(widget.txn!.withAccount(_account), note, category: _category);
         nav.pushReplacement(DoneScreen.route(t, label: 'Split saved'));
       } else if (_recordOnly) {
         final t = await store.recordManual(
@@ -263,39 +285,45 @@ class _PaySheetState extends State<PaySheet> {
           note: note,
           payee: _payee.text.trim().isEmpty ? null : _payee.text.trim(),
           vpa: _vpa.text.trim().isEmpty ? null : _vpa.text.trim(),
-          accountId: _accountId,
+          accountId: _account,
           category: _category,
           at: widget.receipt?.at,
           via: widget.receipt == null ? null : (widget.pending?.via ?? 'UPI'),
           reference: widget.receipt?.reference,
           source: widget.receipt == null ? 'manual' : 'receipt',
         );
-        if (widget.pending != null) await store.dropPending();
+        if (widget.pending case final p?) await store.dropPending(p);
         nav.pushReplacement(DoneScreen.route(t, label: widget.receipt == null ? 'Recorded' : 'Split saved'));
       } else {
         final vpa = _vpa.text.trim();
         final payee = _payee.text.trim().isEmpty ? vpa : _payee.text.trim();
         FocusScope.of(context).unfocus();
-        final app = await UpiPicker.show(context, amount: _paise, payee: payee, lastUsed: store.lastUpiApp);
+        // Only Google Pay can open a payment to a person filled in, so there's
+        // nothing to choose from unless it isn't installed.
+        final only = _toPerson ? await Upi.personApp() : null;
+        if (!mounted) return;
+        final app = only ?? await UpiPicker.show(context, amount: _paise, payee: payee, lastUsed: store.lastUpiApp);
         if (app == null || !mounted) return;
         // Banks decline payments to a personal UPI ID when another app starts
         // them, even after the PIN. So for people, Karmify copies the UPI ID
         // and opens the app; the payment is made there and confirmed on Home.
-        final merchant = _qr != null && _qr!.vpa == vpa && _qr!.merchant;
-        if (!merchant) {
-          final opened = await store.payInsideApp(
+        if (_toPerson) {
+          final r = await store.payInsideApp(
             amount: _paise,
             note: note,
             payee: payee,
             vpa: vpa,
             app: app,
-            accountId: _accountId,
+            accountId: _account,
             category: _category,
+            qrRaw: _qr != null && _qr!.vpa == vpa ? _qr!.raw : null,
           );
           if (!mounted) return;
           toast(
             context,
-            opened
+            r.filled
+                ? 'Finish paying in ${app.label}, then come back.'
+                : r.opened
                 ? 'UPI ID copied. Pay ${inr(_paise)} in ${app.label}, then come back.'
                 : 'Couldn\'t open ${app.label}. Open it yourself; the UPI ID is copied.',
           );
@@ -309,7 +337,7 @@ class _PaySheetState extends State<PaySheet> {
           payee: payee,
           vpa: vpa,
           app: app,
-          accountId: _accountId,
+          accountId: _account,
           category: _category,
           qrRaw: qrRaw,
         );
@@ -328,11 +356,12 @@ class _PaySheetState extends State<PaySheet> {
               payee: payee,
               vpa: vpa,
               app: app,
-              accountId: _accountId,
+              accountId: _account,
               category: _category,
+              qrRaw: qrRaw,
             );
             if (!mounted) return;
-            if (!opened) toast(context, 'Couldn\'t open ${app.label}. Open it yourself; the UPI ID is copied.');
+            if (!opened.opened) toast(context, 'Couldn\'t open ${app.label}. Open it yourself; the UPI ID is copied.');
             nav.pop();
           case UpiStatus.submitted:
           case UpiStatus.unknown:
@@ -388,9 +417,9 @@ class _PaySheetState extends State<PaySheet> {
         ? 'Save split'
         : _recordOnly
             ? 'Record ${inr(_paise)}'
-            : _qr != null && _qr!.merchant && _qr!.vpa == _vpa.text.trim()
-                ? 'Pay ${inr(_paise)} with UPI app'
-                : 'Pay ${inr(_paise)} in UPI app';
+            : _toPerson && _hasPersonApp
+                ? 'Pay ${inr(_paise)} with GPay'
+                : 'Pay ${inr(_paise)} with UPI app';
 
     return Scaffold(
       body: SafeArea(
@@ -552,7 +581,8 @@ class _PaySheetState extends State<PaySheet> {
                 if (store.activeAccounts.isNotEmpty) ...[
                   SectionLabel(_recordOnly || _tag ? 'Paid from' : 'Paying from'),
                   AccountPicker(
-                    selected: _accountId,
+                    selected: _account,
+                    hide: _hidden,
                     noneLabel: _tag && _accountId == null ? 'No account' : null,
                     onChanged: (id) => setState(() => _accountId = id),
                   ),
@@ -571,6 +601,14 @@ class _PaySheetState extends State<PaySheet> {
                   ),
                 const SizedBox(height: 16),
                 _Preview(parsed: parsed),
+                if (_toPerson && _hasPersonApp && _paise > Upi.qrShareLimit)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(
+                      'Over ₹2,000 GPay can\'t open filled in. Karmify copies the UPI ID and you paste it there.',
+                      style: body(12, color: K.muted, height: 1.4),
+                    ),
+                  ),
               ],
             ),
           ),

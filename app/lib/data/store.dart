@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -25,7 +23,12 @@ class Store extends ChangeNotifier {
   List<Entry> entries = const [];
   List<Account> accounts = const [];
   int? lastAccountId; // account used for the last payment
-  PendingPayment? pending;
+
+  /// Payments handed to a UPI app that nobody has confirmed yet, newest first.
+  List<PendingPayment> waiting = const [];
+
+  /// The one to ask about as soon as you're back from the UPI app.
+  PendingPayment? askAbout;
   String? lastUpiApp; // package name of the app used last time
 
   static Future<Store> open() async {
@@ -200,8 +203,7 @@ class Store extends ChangeNotifier {
     entries = await _db.entries();
     accounts = await _db.accounts();
     lastAccountId = int.tryParse(await _db.meta('last_account') ?? '');
-    final pj = await _db.meta('pending');
-    pending = pj == null ? null : PendingPayment.fromJson(jsonDecode(pj) as Map<String, dynamic>);
+    waiting = PendingPayment.decodeList(await _db.meta('pending'));
     lastUpiApp = await _db.meta('last_upi_app');
     notifyListeners();
   }
@@ -284,19 +286,17 @@ class Store extends ChangeNotifier {
     String? qrRaw,
   }) async {
     final p = PendingPayment(amount, note, payee, vpa, DateTime.now(), via: app?.label, accountId: accountId, category: category);
-    await _db.setMeta('pending', jsonEncode(p.toJson()));
+    await _wait(p);
     if (app != null) {
       await _db.setMeta('last_upi_app', app.package);
       lastUpiApp = app.package;
     }
-    pending = p;
-    notifyListeners();
 
     final uri = Upi.payUri(vpa: vpa, name: payee, amount: amount, note: parseNote(note, amount).description, qrRaw: qrRaw);
     final r = await Upi.payWith(app, uri);
     switch (r.status) {
       case UpiStatus.success:
-        await _db.setMeta('pending', null);
+        await dropPending(p);
         final t = await recordManual(
           amount: amount,
           note: note,
@@ -312,7 +312,7 @@ class Store extends ChangeNotifier {
         return (status: r.status, txn: t);
       case UpiStatus.cancelled:
       case UpiStatus.failure:
-        await dropPending();
+        await dropPending(p);
         return (status: r.status, txn: null);
       case UpiStatus.submitted:
       case UpiStatus.unknown:
@@ -321,17 +321,16 @@ class Store extends ChangeNotifier {
   }
 
   /// The user says a pending payment went through.
-  Future<Txn?> confirmPending() async {
-    final p = pending;
-    if (p == null) return null;
-    await _db.setMeta('pending', null);
+  Future<Txn> confirmPending(PendingPayment p) async {
+    await dropPending(p);
     return recordManual(amount: p.amount, note: p.note, payee: p.payee, vpa: p.vpa, via: p.via ?? 'UPI', at: p.startedAt, accountId: p.accountId, category: p.category);
   }
 
   /// Fallback when a UPI app refuses a payment started from Karmify: copy the
   /// UPI ID, open [app] so the user pays inside it, and keep the payment
-  /// waiting so Home asks whether it went through.
-  Future<bool> payInsideApp({
+  /// waiting so Home asks whether it went through. Apps that take a QR
+  /// picture get one, and open with the payment filled in.
+  Future<({bool opened, bool filled})> payInsideApp({
     required Paise amount,
     required String note,
     required String payee,
@@ -339,19 +338,33 @@ class Store extends ChangeNotifier {
     required UpiApp app,
     int? accountId,
     SpendCategory? category,
+    String? qrRaw,
   }) async {
     final p = PendingPayment(amount, note, payee, vpa, DateTime.now(), via: app.label, accountId: accountId, category: category);
-    await _db.setMeta('pending', jsonEncode(p.toJson()));
-    pending = p;
-    notifyListeners();
+    await _wait(p);
+    await Upi.remind('Paid ${inr(amount)} to $payee?', 'Tap to save it in Karmify');
+    askAbout = p; // after the permission prompt, which also counts as leaving
+    await _db.setMeta('last_upi_app', app.package);
+    lastUpiApp = app.package;
     await Clipboard.setData(ClipboardData(text: vpa));
-    return Upi.open(app);
+    if (Upi.canSendQr(app, amount)) {
+      final uri = Upi.payUri(vpa: vpa, name: payee, amount: amount, note: parseNote(note, amount).description, qrRaw: qrRaw);
+      if (await Upi.sendQr(app, uri)) return (opened: true, filled: true);
+    }
+    return (opened: await Upi.open(app), filled: false);
   }
 
-  Future<void> dropPending() async {
-    await _db.setMeta('pending', null);
-    pending = null;
+  Future<void> _wait(PendingPayment p) => _saveWaiting([p, ...waiting]);
+
+  Future<void> dropPending(PendingPayment p) {
+    if (askAbout?.startedAt == p.startedAt) askAbout = null;
+    return _saveWaiting([for (final w in waiting) if (w.startedAt != p.startedAt) w]);
+  }
+
+  Future<void> _saveWaiting(List<PendingPayment> all) async {
+    waiting = all;
     notifyListeners();
+    await _db.setMeta('pending', all.isEmpty ? null : PendingPayment.encodeList(all));
   }
 
   // ---------- people ----------

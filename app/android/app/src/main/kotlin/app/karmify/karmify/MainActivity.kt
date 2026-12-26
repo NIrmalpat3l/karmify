@@ -1,12 +1,21 @@
 package app.karmify.karmify
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ClipData
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.content.FileProvider
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 import com.google.mlkit.common.MlKitException
@@ -16,6 +25,9 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -31,6 +43,9 @@ import java.io.File
 class MainActivity : FlutterActivity() {
     private val upiRequestCode = 7001
     private var pendingPayment: MethodChannel.Result? = null
+    private val notifyRequestCode = 7002
+    private val reminderId = 1
+    private var pendingNotify: MethodChannel.Result? = null
     private var shareChannel: MethodChannel? = null
     private var shareReady = false // Dart is listening
 
@@ -66,6 +81,16 @@ class MainActivity : FlutterActivity() {
                         pendingPayment = null
                         result.error("NO_APP", e.message, null)
                     }
+                }
+                "allowReminders" -> askToNotify(result)
+                "remind" -> {
+                    remind(call.argument<String>("title") ?: "", call.argument<String>("text") ?: "")
+                    result.success(null)
+                }
+                "sendQr" -> {
+                    val uri = call.argument<String>("uri")
+                    val pkg = call.argument<String>("package")
+                    result.success(uri != null && pkg != null && try { sendQr(uri, pkg) } catch (e: Exception) { false })
                 }
                 "open" -> {
                     val pkg = call.argument<String>("package")
@@ -137,6 +162,50 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /** Asks once to show the "come back" reminder; paying works either way. */
+    private fun askToNotify(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            result.success(true)
+            return
+        }
+        pendingNotify?.success(false)
+        pendingNotify = result
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), notifyRequestCode)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != notifyRequestCode) return
+        pendingNotify?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        pendingNotify = null
+    }
+
+    private fun remind(title: String, text: String) {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(NotificationChannel("payments", "Payments to confirm", NotificationManager.IMPORTANCE_DEFAULT)
+                .apply { setSound(null, null) })
+        }
+        val back = PendingIntent.getActivity(this, 0,
+            Intent(this, MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        nm.notify(reminderId, NotificationCompat.Builder(this, "payments")
+            .setSmallIcon(R.drawable.ic_note)
+            .setColor(0xFFD4FF3A.toInt())
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(back)
+            .setAutoCancel(true)
+            .build())
+    }
+
+    override fun onResume() {
+        super.onResume()
+        getSystemService(NotificationManager::class.java).cancel(reminderId) // you're back
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         readShared()
@@ -192,6 +261,26 @@ class MainActivity : FlutterActivity() {
         val raw = data?.getStringExtra("response")
             ?: data?.getStringExtra("Status")?.let { "Status=$it" }
         res.success(mapOf("resultCode" to resultCode, "raw" to raw))
+    }
+
+    /** Hands [pkg] a picture of the payment QR. False if it doesn't take one. */
+    private fun sendQr(uri: String, pkg: String): Boolean {
+        val send = Intent(Intent.ACTION_SEND).setType("image/png").setPackage(pkg)
+        if (send.resolveActivity(packageManager) == null) return false
+        val size = 800
+        val grid = QRCodeWriter().encode(uri, BarcodeFormat.QR_CODE, size, size,
+            mapOf(EncodeHintType.MARGIN to 4, EncodeHintType.CHARACTER_SET to "UTF-8"))
+        val px = IntArray(size * size) { if (grid.get(it % size, it / size)) Color.BLACK else Color.WHITE }
+        val file = File(File(cacheDir, "qr").apply { mkdirs() }, "pay.png")
+        file.outputStream().use {
+            Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        val shared = FileProvider.getUriForFile(this, "$packageName.files", file)
+        send.putExtra(Intent.EXTRA_STREAM, shared)
+        send.clipData = ClipData.newRawUri("", shared) // carries the read permission
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(send)
+        return true
     }
 
     private fun upiApps(): List<Map<String, Any?>> {

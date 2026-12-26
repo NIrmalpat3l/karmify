@@ -8,6 +8,7 @@ import '../data/models.dart';
 import '../platform/upi.dart';
 import 'accounts_screen.dart';
 import 'theme.dart';
+import 'upi_picker.dart';
 import 'widgets.dart';
 
 class PeopleScreen extends StatelessWidget {
@@ -240,8 +241,11 @@ class _EntryTile extends StatelessWidget {
     switch (e.kind) {
       case 'split':
         final parsed = t?.note == null ? null : parseNote(t!.note!, t.amount);
-        title = parsed?.description ?? e.memo ?? 'Shared payment';
-        sub = t == null ? 'Their share' : 'You paid ${inr(t.amount)} · split ${parsed?.shares.length ?? 1} ways';
+        final top = t == null ? null : paymentTitle(t);
+        title = top?.title ?? e.memo ?? 'Shared payment';
+        sub = t == null
+            ? 'Their share'
+            : [?top?.about, 'You paid ${inr(t.amount)}', 'split ${parsed?.shares.length ?? 1} ways'].join(' · ');
         icon = Icons.call_split_rounded;
         c = K.lime;
       case 'they_paid':
@@ -298,8 +302,24 @@ Future<void> _pay(BuildContext context, Person p, Paise amount) async {
     await _editPerson(context, p);
     return;
   }
-  final ok = await Upi.pay(vpa: p.vpa!, name: p.name, amount: amount, note: 'Settling up');
-  if (!ok && context.mounted) toast(context, 'No UPI app found');
+  final store = StoreScope.read(context);
+  final app = await Upi.personApp() ??
+      (context.mounted ? await UpiPicker.show(context, amount: amount, payee: p.name, lastUsed: store.lastUpiApp) : null);
+  if (app == null) return;
+  await Clipboard.setData(ClipboardData(text: p.vpa!));
+  final filled = Upi.canSendQr(app, amount) &&
+      await Upi.sendQr(app, Upi.payUri(vpa: p.vpa!, name: p.name, amount: amount, note: 'Settling up'));
+  final opened = filled || await Upi.open(app);
+  if (!context.mounted) return;
+  toast(
+    context,
+    !opened
+        ? 'Couldn\'t open ${app.label}. The UPI ID is copied.'
+        : filled
+            ? 'Once it\'s paid, tap Settle up here.'
+            : 'UPI ID copied. Pay ${inr(amount)} in ${app.label}, then tap Settle up here.',
+    ms: 5000,
+  );
 }
 
 /// Asks to confirm settling up and, when you have accounts, which account

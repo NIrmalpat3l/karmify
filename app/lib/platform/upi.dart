@@ -1,5 +1,4 @@
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/money.dart';
 
@@ -121,6 +120,43 @@ class Upi {
     ].join('&');
   }
 
+  /// Apps known to open a payment from a QR picture sent to them.
+  static const _takesQr = {'com.google.android.apps.nbu.paisa.user'};
+
+  /// NPCI's limit for paying a person from a shared QR.
+  static const Paise qrShareLimit = 200000;
+
+  static bool canSendQr(UpiApp app, Paise amount) => _takesQr.contains(app.package) && amount <= qrShareLimit;
+
+  /// The app that can pay a person from Karmify (Google Pay), if installed.
+  static Future<UpiApp?> personApp() async {
+    for (final a in await apps()) {
+      if (_takesQr.contains(a.package)) return a;
+    }
+    return null;
+  }
+
+  /// Leaves a notification that brings you back here after paying in another
+  /// app. Does nothing if notifications aren't allowed.
+  static Future<void> remind(String title, String text) async {
+    try {
+      if (await _ch.invokeMethod<bool>('allowReminders') ?? false) {
+        await _ch.invokeMethod<void>('remind', {'title': title, 'text': text});
+      }
+    } on PlatformException {
+      // Only a convenience: Home still asks.
+    }
+  }
+
+  /// Hands [app] the payment as a QR picture, so it opens filled in.
+  static Future<bool> sendQr(UpiApp app, String uri) async {
+    try {
+      return await _ch.invokeMethod<bool>('sendQr', {'uri': uri, 'package': app.package}) ?? false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   /// Opens [app]'s home screen, for paying inside it by hand.
   static Future<bool> open(UpiApp app) async {
     try {
@@ -150,7 +186,4 @@ class Upi {
     }
   }
 
-  /// Fire-and-forget payment through the system chooser (used for settling up).
-  static Future<bool> pay({required String vpa, required String name, required Paise amount, required String note}) =>
-      launchUrl(Uri.parse(payUri(vpa: vpa, name: name, amount: amount, note: note)), mode: LaunchMode.externalApplication);
 }
