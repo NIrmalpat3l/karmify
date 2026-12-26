@@ -48,4 +48,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     // ModuleInstall API, to fetch the scanner module on demand.
     implementation("com.google.android.gms:play-services-base:18.5.0")
+    // Reads shared receipts on the phone. The model ships inside the app, so it
+    // works offline and right after install.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }

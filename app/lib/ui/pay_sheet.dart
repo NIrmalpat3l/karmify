@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../core/categories.dart';
 import '../core/money.dart';
 import '../core/note_parser.dart';
+import '../core/receipt_parser.dart';
 import '../data/models.dart';
 import '../platform/scanner.dart';
 import '../platform/upi.dart';
@@ -19,10 +20,22 @@ enum SheetMode { pay, tag }
 /// Full-screen sheet used both to start a new payment and to tag one that
 /// has no note yet.
 class PaySheet extends StatefulWidget {
-  const PaySheet.pay({super.key, this.scanOnOpen = false}) : txn = null, mode = SheetMode.pay;
-  const PaySheet.tag(Txn this.txn, {super.key}) : mode = SheetMode.tag, scanOnOpen = false;
+  const PaySheet.pay({super.key, this.scanOnOpen = false, this.alreadyPaid = false})
+      : txn = null, mode = SheetMode.pay, receipt = null, pending = null;
+  const PaySheet.tag(Txn this.txn, {super.key})
+      : mode = SheetMode.tag, scanOnOpen = false, alreadyPaid = false, receipt = null, pending = null;
+
+  /// A payment read from a shared receipt. [pending] is the payment started
+  /// from Karmify that it belongs to, whose note and people are kept.
+  const PaySheet.receipt(Receipt this.receipt, {super.key, this.pending})
+      : mode = SheetMode.pay, txn = null, scanOnOpen = false, alreadyPaid = true;
   final SheetMode mode;
   final Txn? txn;
+  final Receipt? receipt;
+  final PendingPayment? pending;
+
+  /// Start on "Already paid".
+  final bool alreadyPaid;
 
   /// Open the QR scanner as soon as the sheet appears.
   final bool scanOnOpen;
@@ -44,8 +57,9 @@ class PaySheet extends StatefulWidget {
 }
 
 class _PaySheetState extends State<PaySheet> {
-  late final _amount = TextEditingController(text: widget.txn == null ? '' : _rupees(widget.txn!.amount));
-  late final _draft = draftFromNote(widget.txn?.note ?? '');
+  late final Paise? _known = widget.txn?.amount ?? widget.pending?.amount ?? widget.receipt?.amount;
+  late final _amount = TextEditingController(text: _known == null ? '' : _rupees(_known));
+  late final _draft = draftFromNote(widget.txn?.note ?? widget.pending?.note ?? '');
   late final _desc = TextEditingController(text: _draft.description);
   late final List<String> _with = _draft.people.isEmpty ? [meKey] : [..._draft.people];
   late final Map<String, TextEditingController> _fixed = {
@@ -54,7 +68,7 @@ class _PaySheetState extends State<PaySheet> {
   late bool _custom = _draft.fixed.isNotEmpty;
 
   /// The category you picked; null while Karmify's guess is used.
-  late SpendCategory? _picked = widget.txn?.category;
+  late SpendCategory? _picked = widget.txn?.category ?? widget.pending?.category;
 
   SpendCategory get _guess => guessCategory(
         description: _desc.text,
@@ -63,11 +77,12 @@ class _PaySheetState extends State<PaySheet> {
         mcc: _qr?.mcc,
       );
   SpendCategory get _category => _picked ?? _guess;
-  final _vpa = TextEditingController();
-  final _payee = TextEditingController();
+  late final _vpa = TextEditingController(text: widget.receipt?.vpa ?? widget.pending?.vpa ?? '');
+  late final _payee = TextEditingController(text: widget.receipt?.payee ?? widget.pending?.payee ?? '');
   final _noteFocus = FocusNode();
   final _amountFocus = FocusNode();
-  bool _recordOnly = false;
+  late bool _recordOnly = widget.alreadyPaid;
+  late bool _editPayee = widget.receipt != null && _payee.text.isEmpty;
   bool _busy = false;
   int? _accountId;
   bool _accountSet = false;
@@ -130,7 +145,10 @@ class _PaySheetState extends State<PaySheet> {
     super.didChangeDependencies();
     if (!_accountSet) {
       _accountSet = true;
-      _accountId = _tag ? widget.txn!.accountId : StoreScope.read(context).defaultAccountId;
+      final store = StoreScope.read(context);
+      _accountId = _tag
+          ? widget.txn!.accountId
+          : store.accountEnding(widget.receipt?.last4)?.id ?? widget.pending?.accountId ?? store.defaultAccountId;
     }
   }
 
@@ -247,8 +265,13 @@ class _PaySheetState extends State<PaySheet> {
           vpa: _vpa.text.trim().isEmpty ? null : _vpa.text.trim(),
           accountId: _accountId,
           category: _category,
+          at: widget.receipt?.at,
+          via: widget.receipt == null ? null : (widget.pending?.via ?? 'UPI'),
+          reference: widget.receipt?.reference,
+          source: widget.receipt == null ? 'manual' : 'receipt',
         );
-        nav.pushReplacement(DoneScreen.route(t, label: 'Recorded'));
+        if (widget.pending != null) await store.dropPending();
+        nav.pushReplacement(DoneScreen.route(t, label: widget.receipt == null ? 'Recorded' : 'Split saved'));
       } else {
         final vpa = _vpa.text.trim();
         final payee = _payee.text.trim().isEmpty ? vpa : _payee.text.trim();
@@ -360,7 +383,8 @@ class _PaySheetState extends State<PaySheet> {
     final store = StoreScope.of(context);
     final parsed = parseNote(_note, _paise);
     final t = widget.txn;
-    final cta = _tag
+    final receipt = widget.receipt;
+    final cta = _tag || receipt != null
         ? 'Save split'
         : _recordOnly
             ? 'Record ${inr(_paise)}'
@@ -384,7 +408,7 @@ class _PaySheetState extends State<PaySheet> {
                   child: const Icon(Icons.close_rounded, size: 20, color: K.text),
                 ),
               ),
-              Expanded(child: Center(child: Text(_tag ? 'Edit payment' : 'New payment', style: display(17, weight: FontWeight.w700)))),
+              Expanded(child: Center(child: Text(_tag ? 'Edit payment' : receipt != null ? 'From your receipt' : 'New payment', style: display(17, weight: FontWeight.w700)))),
               if (_tag)
                 RoundIconButton(icon: Icons.delete_outline_rounded, label: 'Delete payment', color: K.coral, onTap: _delete)
               else
@@ -417,10 +441,10 @@ class _PaySheetState extends State<PaySheet> {
                           ),
                         ]),
                       ),
-                      Text(t.source == 'app' ? 'via UPI app' : 'manual', style: body(12, color: K.muted)),
+                      Text(switch (t.source) { 'app' => 'via UPI app', 'receipt' => 'from receipt', _ => 'manual' }, style: body(12, color: K.muted)),
                     ]),
                   )
-                else
+                else if (receipt == null)
                   Row(children: [
                     Expanded(
                       child: _SegButton(label: 'Pay with UPI app', on: !_recordOnly, onTap: () => setState(() => _recordOnly = false)),
@@ -440,7 +464,7 @@ class _PaySheetState extends State<PaySheet> {
                       controller: _amount,
                       focusNode: _amountFocus,
                       readOnly: _tag,
-                      autofocus: !_tag && !widget.scanOnOpen,
+                      autofocus: !_tag && !widget.scanOnOpen && (receipt == null || receipt.amount == null),
                       keyboardType: rupeeKeyboard,
                       inputFormatters: rupeeInput,
                       style: display(60),
@@ -455,7 +479,14 @@ class _PaySheetState extends State<PaySheet> {
                     ),
                   ),
                 ]),
-                if (!_tag && _qr != null && !_recordOnly) ...[
+                if (receipt != null && receipt.amount != null && !receipt.amountSure && widget.pending == null)
+                  Center(
+                    child: Text('Check this amount against the receipt', style: body(13, weight: FontWeight.w600, color: K.coral)),
+                  ),
+                if (receipt != null && !_editPayee) ...[
+                  const SizedBox(height: 8),
+                  _ReceiptCard(name: _payee.text, receipt: receipt, onEdit: () => setState(() => _editPayee = true)),
+                ] else if (!_tag && _qr != null && !_recordOnly) ...[
                   const SizedBox(height: 8),
                   _VendorCard(qr: _qr!, onRescan: _scan, onEdit: () => setState(() => _qr = null)),
                 ] else if (!_tag) ...[
@@ -558,6 +589,46 @@ class _PaySheetState extends State<PaySheet> {
       ),
     );
   }
+}
+
+/// Who a shared receipt says you paid, with its date and reference.
+class _ReceiptCard extends StatelessWidget {
+  const _ReceiptCard({required this.name, required this.receipt, required this.onEdit});
+  final String name;
+  final Receipt receipt;
+  final VoidCallback onEdit;
+  @override
+  Widget build(BuildContext context) => Rise(
+        child: KCard(
+          radius: 20,
+          padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+          child: Row(children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(color: K.lime, borderRadius: BorderRadius.circular(14)),
+              child: const Icon(Icons.receipt_long_rounded, color: K.bg, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(15, weight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                Text(
+                  [
+                    if (receipt.at != null) relTime(receipt.at!),
+                    if (receipt.reference != null) 'UPI ${receipt.reference}',
+                  ].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: mono(12, weight: FontWeight.w400, color: K.muted),
+                ),
+              ]),
+            ),
+            IconButton(onPressed: onEdit, tooltip: 'Change who you paid', icon: const Icon(Icons.edit_outlined, color: K.muted, size: 20)),
+          ]),
+        ),
+      );
 }
 
 /// The vendor read from a scanned QR.

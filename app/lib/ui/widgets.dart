@@ -382,8 +382,8 @@ class TxnDayList extends StatelessWidget {
   }
 }
 
-void toast(BuildContext context, String msg) {
+void toast(BuildContext context, String msg, {int ms = 2400}) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(milliseconds: 2400)));
+    ..showSnackBar(SnackBar(content: Text(msg), duration: Duration(milliseconds: ms)));
 }

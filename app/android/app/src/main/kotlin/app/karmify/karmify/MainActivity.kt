@@ -13,19 +13,26 @@ import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.io.File
 
 /**
  * Native bridges for Karmify (it never touches SMS):
  *  - karmify/upi  : list installed UPI apps and pay through a chosen one
  *  - karmify/scan : scan a QR code with Google's code scanner
+ *  - karmify/share: read a receipt shared from another app, on the phone
  */
 class MainActivity : FlutterActivity() {
     private val upiRequestCode = 7001
     private var pendingPayment: MethodChannel.Result? = null
+    private var shareChannel: MethodChannel? = null
+    private var shareReady = false // Dart is listening
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -115,6 +122,64 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        shareReady = false
+        shareChannel = MethodChannel(messenger, "karmify/share").also {
+            it.setMethodCallHandler { call, result ->
+                if (call.method == "ready") {
+                    shareReady = true
+                    result.success(null)
+                    readShared()
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readShared()
+    }
+
+    /** Reads a waiting shared receipt and sends its text to Dart. */
+    private fun readShared() {
+        if (!shareReady) return // picked up when Dart says it's ready
+        val (file, words) = ShareInbox.take(this) ?: return
+        if (file == null) {
+            shareChannel?.invokeMethod("shared", mapOf("text" to words))
+            return
+        }
+        shareChannel?.invokeMethod("reading", null)
+        readText(file) { lines ->
+            file.delete()
+            shareChannel?.invokeMethod("shared", mapOf("lines" to lines))
+        }
+    }
+
+    /** On-device text recognition. The picture is never uploaded. */
+    private fun readText(file: File, done: (List<Map<String, Any>>) -> Unit) {
+        val image = try {
+            InputImage.fromFilePath(this, Uri.fromFile(file))
+        } catch (e: Exception) {
+            done(emptyList())
+            return
+        }
+        val reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        reader.process(image)
+            .addOnSuccessListener { result ->
+                done(result.textBlocks.flatMap { it.lines }.map {
+                    val box = it.boundingBox
+                    mapOf(
+                        "text" to it.text,
+                        "top" to (box?.top ?: 0).toDouble(),
+                        "left" to (box?.left ?: 0).toDouble(),
+                        "height" to (box?.height() ?: 0).toDouble()
+                    )
+                })
+            }
+            .addOnFailureListener { done(emptyList()) }
+            .addOnCompleteListener { reader.close() }
     }
 
     @Deprecated("Deprecated in Java")

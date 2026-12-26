@@ -67,6 +67,15 @@ class Store extends ChangeNotifier {
     return null;
   }
 
+  /// The account whose saved last 4 digits are [last4].
+  Account? accountEnding(String? last4) {
+    if (last4 == null) return null;
+    for (final a in activeAccounts) {
+      if (a.last4 == last4) return a;
+    }
+    return null;
+  }
+
   Map<int, Paise> get accountBalance => accountBalances(accounts, txns);
 
   /// Everything you have, minus what's due on credit cards.

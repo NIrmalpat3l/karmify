@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../platform/share_inbox.dart';
 import 'accounts_screen.dart';
 import 'activity_screen.dart';
 import 'home_screen.dart';
 import 'pay_sheet.dart';
 import 'people_screen.dart';
+import 'receipt_intake.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -17,6 +19,26 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   int _tab = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // After the first frame, so there's a screen to open the receipt on.
+    WidgetsBinding.instance.addPostFrameCallback((_) => ShareInbox.listen(
+          onReading: () {
+            if (mounted) toast(context, 'Reading your receipt…');
+          },
+          onReceipt: (lines) {
+            if (mounted) handleSharedReceipt(context, lines);
+          },
+        ));
+  }
+
+  @override
+  void dispose() {
+    ShareInbox.stop();
+    super.dispose();
+  }
 
   void _go(int i) => setState(() => _tab = i);
 
