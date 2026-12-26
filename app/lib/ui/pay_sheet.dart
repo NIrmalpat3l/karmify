@@ -6,11 +6,11 @@ import '../core/money.dart';
 import '../core/note_parser.dart';
 import '../core/receipt_parser.dart';
 import '../data/models.dart';
-import '../platform/scanner.dart';
 import '../platform/upi.dart';
 import 'accounts_screen.dart';
 import 'category_ui.dart';
 import 'done_screen.dart';
+import 'scan_screen.dart';
 import 'theme.dart';
 import 'upi_picker.dart';
 import 'widgets.dart';
@@ -125,22 +125,14 @@ class _PaySheetState extends State<PaySheet> {
       }, onError: (_) {});
     }
     if (widget.scanOnOpen) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(milliseconds: 350), _scan));
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(milliseconds: 350), () {
+            if (mounted) _scan();
+          }));
     }
   }
 
   Future<void> _scan() async {
-    String? raw;
-    try {
-      raw = await Scanner.scan();
-    } on PlatformException catch (e) {
-      if (mounted) {
-        toast(context, e.code == 'DOWNLOADING'
-            ? 'Getting the scanner ready. Try again in a few seconds.'
-            : 'Scanner unavailable. Enter the UPI ID instead.');
-      }
-      return;
-    }
+    final raw = await ScanScreen.open(context);
     if (!mounted) return;
     if (raw == null) {
       if (_qr == null) _amountFocus.requestFocus();
