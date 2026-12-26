@@ -11,7 +11,7 @@ always know what's left in each.
 
 ## Download
 
-**[⬇ Download Karmify for Android (APK, 26 MB)](https://github.com/NIrmalpat3l/karmify/raw/main/releases/karmify.apk)**
+**[⬇ Download Karmify for Android (APK, 39 MB)](https://github.com/NIrmalpat3l/karmify/raw/main/releases/karmify.apk)**
 
 Works on almost every Android phone from the last several years (64-bit, Android 7.0+).
 Older 32-bit phone? Use [karmify-armv7.apk](https://github.com/NIrmalpat3l/karmify/raw/main/releases/karmify-armv7.apk) instead.
@@ -19,11 +19,11 @@ Older 32-bit phone? Use [karmify-armv7.apk](https://github.com/NIrmalpat3l/karmi
 To install: open the downloaded file on your phone and allow installing from
 your browser or file manager when Android asks. If Google Play Protect shows a
 warning, tap **Install anyway**. It warns because the app isn't from the Play
-Store, not because anything was found. Karmify asks for no sensitive
-permissions (no SMS, contacts, camera or notifications), so Android's fraud
-protection doesn't block it.
+Store, not because anything was found. Karmify never asks for SMS, contacts or
+access to other apps' notifications. It only asks to show its own reminder after
+you pay.
 
-> Version 0.3.2. It's signed with a development key: updates install over it,
+> Version 0.4.0. It's signed with a development key: updates install over it,
 > but a future Play Store version would need a fresh install. See
 > [CHANGELOG.md](CHANGELOG.md) for what changed.
 
@@ -47,16 +47,17 @@ Prefer typing? Write the names after `###` in the description:
 | `movie ### rahul amit` | you paid for them; your share is zero |
 | `shampoo` | no `###`: just yours |
 
-**3. Pick any UPI app.** A "Pay with" sheet lists every UPI app on your phone
-(GPay, PhonePe, Paytm, super.money, PayZapp, your bank's app...).
-- **Shop QR:** the payment opens in that app with everything filled in. You
-  confirm with your PIN, and the split is saved when it reports success.
-- **A person's UPI ID:** Karmify copies the UPI ID and opens the app. Paste it,
-  pay there, and come back: Home asks whether it went through. (Banks decline
-  payments to people when another app starts them, so this step is manual.)
+**3. Pay.**
+- **A person:** Google Pay opens with the name and amount filled in. Confirm
+  with your PIN, tap Karmify's notification to come back, and say it went
+  through. Above ₹2,000, Karmify copies the UPI ID for you to paste.
+- **A shop QR:** pick any UPI app on your phone. The split is saved when the
+  app reports success. Some banks refuse this for small shops; Karmify then
+  helps you pay inside the app instead.
 
-**4. Paid somewhere else?** Choose **Already paid** on the same screen to
-record a payment you made in another app, or in cash. If a UPI app doesn't say
+**4. Paid somewhere else?** On the UPI app's receipt, tap **Share** and pick
+**Karmify**: the amount, name, date and bank are filled in. For cash, choose
+**Already paid** on the payment screen. If a UPI app doesn't say
 clearly whether a payment went through, Karmify asks you on Home.
 
 **5. Settle up.** The People tab lists what everyone owes. Tap someone to
@@ -82,16 +83,17 @@ bar per category. Tap a category to see its payments.
 ## Privacy
 
 Everything stays on your phone, in a local database. There is no server, no
-account and no analytics. Karmify never reads your SMS. The QR scanner is
+account and no analytics. Karmify never reads your SMS. Shared receipts are read
+on the phone by Google's ML Kit and the picture is deleted right after. The QR scanner is
 Google's, so the app doesn't need camera permission either.
 
 ## Good to know
 
-- Banks decline payments to **personal** UPI IDs started from another app,
-  even after the PIN. That's why Karmify sends you into the UPI app to pay
-  people. If a shop payment is declined too, Karmify offers the same route.
-- Payments made outside Karmify aren't picked up on their own; add them with
-  **Already paid**.
+- NPCI doesn't allow payment links from other apps to **personal** UPI IDs.
+  Karmify gives Google Pay the QR instead, which is allowed up to ₹2,000. The
+  other UPI apps we tested don't accept a QR this way.
+- Payments made outside Karmify aren't picked up on their own; share the
+  receipt or add them with **Already paid**.
 - Android only. iOS doesn't let apps hand payments to other UPI apps this way.
 
 ## Build it yourself

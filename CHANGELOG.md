@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0: Pay people from Karmify, and share receipts
+
+- **Paying a person opens filled in.** Scan their QR, enter the amount and tap
+  **Pay with GPay**: Google Pay opens with the name and amount ready, and you
+  only confirm with your PIN. GPay is the only app that supports this, up to
+  ₹2,000 per payment (NPCI's limit). Above that, the UPI ID is copied for you.
+- **Share a receipt to Karmify.** Paid in another app? Tap Share on its
+  receipt and pick Karmify. The amount, name, date, reference and bank are read
+  on your phone; you just pick the people. Failed payments and ones you already
+  saved are not added.
+- **Payments no longer go missing.** Karmify asks "Did this payment go
+  through?" as soon as you're back, and keeps every unanswered payment
+  instead of only the last one. A notification brings you back from the UPI app.
+- **Clearer cards.** The name from the QR is on top, with your description in
+  smaller text below.
+- Paying a person hides credit cards and cash, which UPI can't use for that.
+- The download is bigger because the receipt reader works offline.
+
 ## 0.3.2: Paying people inside the UPI app
 
 - **Payments to people now happen inside the UPI app.** Banks decline a
