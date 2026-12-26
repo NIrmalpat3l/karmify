@@ -247,12 +247,10 @@ class _UntaggedCard extends StatelessWidget {
   }
 }
 
-/// Asks whether a payment handed to a UPI app went through. Used on Home and
-/// in the sheet shown when you come back from that app.
+/// Asks about a payment you left without answering on the waiting screen.
 class WentThrough extends StatelessWidget {
-  const WentThrough(this.payment, {super.key, this.onAnswer});
+  const WentThrough(this.payment, {super.key});
   final PendingPayment payment;
-  final VoidCallback? onAnswer;
 
   @override
   Widget build(BuildContext context) {
@@ -271,18 +269,14 @@ class WentThrough extends StatelessWidget {
       const SizedBox(height: 12),
       Row(children: [
         Expanded(
-          child: Pill('It didn\'t', style: PillStyle.ghost, expand: true, onTap: () {
-            onAnswer?.call();
-            store.dropPending(p);
-          }),
+          child: Pill('It didn\'t', style: PillStyle.ghost, expand: true, onTap: () => store.dropPending(p)),
         ),
         const SizedBox(width: 8),
         Expanded(
           child: Pill('It went through', expand: true, onTap: () async {
             final nav = Navigator.of(context);
-            onAnswer?.call();
             final t = await store.confirmPending(p);
-            nav.push(DoneScreen.route(t, label: 'Split saved'));
+            if (t != null) nav.push(DoneScreen.route(t, label: 'Split saved'));
           }),
         ),
       ]),

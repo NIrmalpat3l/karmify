@@ -26,9 +26,6 @@ class Store extends ChangeNotifier {
 
   /// Payments handed to a UPI app that nobody has confirmed yet, newest first.
   List<PendingPayment> waiting = const [];
-
-  /// The one to ask about as soon as you're back from the UPI app.
-  PendingPayment? askAbout;
   String? lastUpiApp; // package name of the app used last time
 
   static Future<Store> open() async {
@@ -275,7 +272,7 @@ class Store extends ChangeNotifier {
   /// - success: the split is saved right away
   /// - cancelled / failed: nothing is saved
   /// - no clear reply: kept as pending; Home asks whether it went through
-  Future<({UpiStatus status, Txn? txn})> startUpiPayment({
+  Future<({UpiStatus status, Txn? txn, PendingPayment payment})> startUpiPayment({
     required Paise amount,
     required String note,
     required String payee,
@@ -309,19 +306,21 @@ class Store extends ChangeNotifier {
           accountId: accountId,
           category: category,
         );
-        return (status: r.status, txn: t);
+        return (status: r.status, txn: t, payment: p);
       case UpiStatus.cancelled:
       case UpiStatus.failure:
         await dropPending(p);
-        return (status: r.status, txn: null);
+        return (status: r.status, txn: null, payment: p);
       case UpiStatus.submitted:
       case UpiStatus.unknown:
-        return (status: r.status, txn: null);
+        return (status: r.status, txn: null, payment: p);
     }
   }
 
-  /// The user says a pending payment went through.
-  Future<Txn> confirmPending(PendingPayment p) async {
+  /// The user says a pending payment went through. Null if it was already
+  /// answered, so a double tap can't save it twice.
+  Future<Txn?> confirmPending(PendingPayment p) async {
+    if (!waiting.any((w) => w.startedAt == p.startedAt)) return null;
     await dropPending(p);
     return recordManual(amount: p.amount, note: p.note, payee: p.payee, vpa: p.vpa, via: p.via ?? 'UPI', at: p.startedAt, accountId: p.accountId, category: p.category);
   }
@@ -330,7 +329,7 @@ class Store extends ChangeNotifier {
   /// UPI ID, open [app] so the user pays inside it, and keep the payment
   /// waiting so Home asks whether it went through. Apps that take a QR
   /// picture get one, and open with the payment filled in.
-  Future<({bool opened, bool filled})> payInsideApp({
+  Future<({bool opened, bool filled, PendingPayment payment})> payInsideApp({
     required Paise amount,
     required String note,
     required String payee,
@@ -343,23 +342,20 @@ class Store extends ChangeNotifier {
     final p = PendingPayment(amount, note, payee, vpa, DateTime.now(), via: app.label, accountId: accountId, category: category);
     await _wait(p);
     await Upi.remind('Paid ${inr(amount)} to $payee?', 'Tap to save it in Karmify');
-    askAbout = p; // after the permission prompt, which also counts as leaving
     await _db.setMeta('last_upi_app', app.package);
     lastUpiApp = app.package;
     await Clipboard.setData(ClipboardData(text: vpa));
     if (Upi.canSendQr(app, amount)) {
       final uri = Upi.payUri(vpa: vpa, name: payee, amount: amount, note: parseNote(note, amount).description, qrRaw: qrRaw);
-      if (await Upi.sendQr(app, uri)) return (opened: true, filled: true);
+      if (await Upi.sendQr(app, uri)) return (opened: true, filled: true, payment: p);
     }
-    return (opened: await Upi.open(app), filled: false);
+    return (opened: await Upi.open(app), filled: false, payment: p);
   }
 
   Future<void> _wait(PendingPayment p) => _saveWaiting([p, ...waiting]);
 
-  Future<void> dropPending(PendingPayment p) {
-    if (askAbout?.startedAt == p.startedAt) askAbout = null;
-    return _saveWaiting([for (final w in waiting) if (w.startedAt != p.startedAt) w]);
-  }
+  Future<void> dropPending(PendingPayment p) =>
+      _saveWaiting([for (final w in waiting) if (w.startedAt != p.startedAt) w]);
 
   Future<void> _saveWaiting(List<PendingPayment> all) async {
     waiting = all;

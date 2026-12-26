@@ -8,6 +8,7 @@ import 'pay_sheet.dart';
 import 'people_screen.dart';
 import 'receipt_intake.dart';
 import 'theme.dart';
+import 'waiting_screen.dart';
 import 'widgets.dart';
 
 /// Bottom tabs plus the lime "scan and pay" button.
@@ -17,54 +18,43 @@ class Shell extends StatefulWidget {
   State<Shell> createState() => _ShellState();
 }
 
-class _ShellState extends State<Shell> with WidgetsBindingObserver {
+class _ShellState extends State<Shell> {
   int _tab = 0;
+  bool _receiptComing = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     // After the first frame, so there's a screen to open the receipt on.
-    WidgetsBinding.instance.addPostFrameCallback((_) => ShareInbox.listen(
-          onReading: () {
-            if (!mounted) return;
-            StoreScope.read(context).askAbout = null; // the receipt answers it
-            toast(context, 'Reading your receipt…');
-          },
-          onReceipt: (lines) {
-            if (mounted) handleSharedReceipt(context, lines);
-          },
-        ));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ShareInbox.listen(
+        onReading: () {
+          if (!mounted) return;
+          _receiptComing = true; // it answers for the payment
+          toast(context, 'Reading your receipt…');
+        },
+        onReceipt: (lines) {
+          if (mounted) handleSharedReceipt(context, lines);
+        },
+      );
+      _askAgain();
+    });
   }
 
-  /// Back from the UPI app: ask right away, so the payment gets listed.
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) return;
-    // A shared receipt also brings Karmify forward; let it arrive first.
+  /// Android may close Karmify while you pay. If it did, pick up where you
+  /// left off instead of only leaving a card on Home.
+  void _askAgain() {
+    // A shared receipt can also be what opened Karmify; let it arrive first.
     Future.delayed(const Duration(milliseconds: 600), () {
-      if (!mounted) return;
-      final store = StoreScope.read(context);
-      final p = store.askAbout;
-      if (p == null) return;
-      store.askAbout = null;
-      showModalBottomSheet<void>(
-        context: context,
-        backgroundColor: K.surface,
-        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-        builder: (sheet) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
-            child: WentThrough(p, onAnswer: () => Navigator.pop(sheet)),
-          ),
-        ),
-      );
+      if (!mounted || _receiptComing) return;
+      final p = StoreScope.read(context).waiting.firstOrNull;
+      if (p == null || DateTime.now().difference(p.startedAt).inMinutes >= 30) return;
+      if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.of(context).push(WaitingScreen.route(p, back: true));
     });
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     ShareInbox.stop();
     super.dispose();
   }

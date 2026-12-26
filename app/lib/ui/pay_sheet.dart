@@ -13,6 +13,7 @@ import 'done_screen.dart';
 import 'scan_screen.dart';
 import 'theme.dart';
 import 'upi_picker.dart';
+import 'waiting_screen.dart';
 import 'widgets.dart';
 
 enum SheetMode { pay, tag }
@@ -296,30 +297,30 @@ class _PaySheetState extends State<PaySheet> {
         if (!mounted) return;
         final app = only ?? await UpiPicker.show(context, amount: _paise, payee: payee, lastUsed: store.lastUpiApp);
         if (app == null || !mounted) return;
+        // Read now: the sheet is gone by the time "Try again" runs.
+        final (amount, account, category) = (_paise, _account, _category);
+        Future<void> payInside(String? raw) async {
+          Future<Handoff> go() => store.payInsideApp(
+                amount: amount,
+                note: note,
+                payee: payee,
+                vpa: vpa,
+                app: app,
+                accountId: account,
+                category: category,
+                qrRaw: raw,
+              );
+          final h = await go();
+          final waiting = WaitingScreen.route(h.payment, opened: h.opened, filled: h.filled, retry: go);
+          // The sheet can be closed while Android asks about notifications.
+          mounted ? nav.pushReplacement(waiting) : nav.push(waiting);
+        }
+
         // Banks decline payments to a personal UPI ID when another app starts
         // them, even after the PIN. So for people, Karmify copies the UPI ID
-        // and opens the app; the payment is made there and confirmed on Home.
+        // and opens the app; the payment is made there and confirmed on return.
         if (_toPerson) {
-          final r = await store.payInsideApp(
-            amount: _paise,
-            note: note,
-            payee: payee,
-            vpa: vpa,
-            app: app,
-            accountId: _account,
-            category: _category,
-            qrRaw: _qr != null && _qr!.vpa == vpa ? _qr!.raw : null,
-          );
-          if (!mounted) return;
-          toast(
-            context,
-            r.filled
-                ? 'Finish paying in ${app.label}, then come back.'
-                : r.opened
-                ? 'UPI ID copied. Pay ${inr(_paise)} in ${app.label}, then come back.'
-                : 'Couldn\'t open ${app.label}. Open it yourself; the UPI ID is copied.',
-          );
-          nav.pop();
+          await payInside(_qr != null && _qr!.vpa == vpa ? _qr!.raw : null);
           return;
         }
         final qrRaw = _qr!.raw;
@@ -342,26 +343,10 @@ class _PaySheetState extends State<PaySheet> {
           case UpiStatus.failure:
             final manual = await _declined(app, merchant: _qr?.merchant ?? false);
             if (!manual || !mounted) return;
-            final opened = await store.payInsideApp(
-              amount: _paise,
-              note: note,
-              payee: payee,
-              vpa: vpa,
-              app: app,
-              accountId: _account,
-              category: _category,
-              qrRaw: qrRaw,
-            );
-            if (!mounted) return;
-            if (!opened.opened) toast(context, 'Couldn\'t open ${app.label}. Open it yourself; the UPI ID is copied.');
-            nav.pop();
+            await payInside(qrRaw);
           case UpiStatus.submitted:
           case UpiStatus.unknown:
-            if (r.txn != null) {
-              nav.pushReplacement(DoneScreen.route(r.txn!, label: 'Paid and matched'));
-            } else {
-              nav.pop();
-            }
+            nav.pushReplacement(WaitingScreen.route(r.payment, back: true));
         }
       }
     } finally {

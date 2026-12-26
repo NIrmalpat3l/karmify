@@ -33,15 +33,23 @@ class K {
   static const barShades = [Color(0xFF0F100D), Color(0xFF3D4A10), Color(0xFF6B7F1E), Color(0xFF9DB82B)];
 }
 
+/// Tests have no internet to fetch the fonts from, so they use the default.
+@visibleForTesting
+bool plainFonts = false;
+
+TextStyle _font(String family, {double? fontSize, FontWeight? fontWeight, Color? color, double? letterSpacing, double? height}) => plainFonts
+    ? TextStyle(fontSize: fontSize, fontWeight: fontWeight, color: color, letterSpacing: letterSpacing, height: height)
+    : GoogleFonts.getFont(family, fontSize: fontSize, fontWeight: fontWeight, color: color, letterSpacing: letterSpacing, height: height);
+
 TextStyle display(double size, {FontWeight weight = FontWeight.w800, Color color = K.text}) =>
-    GoogleFonts.getFont('Bricolage Grotesque',
+    _font('Bricolage Grotesque',
         fontSize: size, fontWeight: weight, color: color, letterSpacing: -size * 0.035, height: 1.05);
 
 TextStyle mono(double size, {FontWeight weight = FontWeight.w600, Color color = K.text}) =>
-    GoogleFonts.getFont('JetBrains Mono', fontSize: size, fontWeight: weight, color: color);
+    _font('JetBrains Mono', fontSize: size, fontWeight: weight, color: color);
 
 TextStyle body(double size, {FontWeight weight = FontWeight.w400, Color color = K.text, double? height}) =>
-    GoogleFonts.getFont('Inter Tight', fontSize: size, fontWeight: weight, color: color, height: height);
+    _font('Inter Tight', fontSize: size, fontWeight: weight, color: color, height: height);
 
 ThemeData karmifyTheme() {
   final base = ThemeData.dark(useMaterial3: true);
