@@ -19,9 +19,11 @@ void main() {
       expect(parseUpiResponse('Status=FAILURE&responseCode=ZD', -1).status, UpiStatus.failure);
     });
 
-    test('no reply: cancelled vs unknown', () {
-      expect(parseUpiResponse(null, 0).status, UpiStatus.cancelled);
+    test('an empty reply is never taken as cancelled', () {
+      // What Google Pay sent after a payment that did go through.
+      expect(parseUpiResponse(null, 0).status, UpiStatus.unknown);
       expect(parseUpiResponse(null, -1).status, UpiStatus.unknown);
+      expect(parseUpiResponse('Status=CANCELLED', 0).status, UpiStatus.cancelled);
     });
 
     test('ignores null-ish refs', () {

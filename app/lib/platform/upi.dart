@@ -10,6 +10,15 @@ class UpiApp {
   const UpiApp(this.package, this.label, this.icon);
 }
 
+/// Whether Karmify may come back by itself after a payment: see which screen
+/// is open, and bring itself to the front.
+class ReturnAccess {
+  final bool screens;
+  final bool front;
+  const ReturnAccess({required this.screens, required this.front});
+  bool get ready => screens && front;
+}
+
 enum UpiStatus { success, submitted, failure, cancelled, unknown }
 
 class UpiResult {
@@ -32,10 +41,11 @@ class UpiQr {
 
 /// Reads the reply a UPI app sends back, e.g.
 /// "txnId=AXI123&responseCode=00&Status=SUCCESS&txnRef=KMF1&ApprovalRefNo=435911802276".
-/// [resultCode] is Android's: -1 OK, 0 cancelled.
+/// [resultCode] is Android's: -1 OK, 0 cancelled. An empty "cancelled" isn't
+/// trusted: Google Pay sends one even after a payment that went through.
 UpiResult parseUpiResponse(String? raw, int? resultCode) {
   if (raw == null || raw.trim().isEmpty) {
-    return UpiResult(resultCode == 0 ? UpiStatus.cancelled : UpiStatus.unknown, raw: raw);
+    return UpiResult(UpiStatus.unknown, raw: raw);
   }
   final kv = <String, String>{};
   for (final part in raw.split('&')) {
@@ -136,15 +146,39 @@ class Upi {
     return null;
   }
 
-  /// Leaves a notification that brings you back here after paying in another
-  /// app. Does nothing if notifications aren't allowed.
-  static Future<void> remind(String title, String text) async {
+  /// Call right before opening [app] to pay. Leaves a notification that leads
+  /// back here and, if you turned it on, brings Karmify back by itself
+  /// [settle] after the UPI PIN screen closes.
+  static Future<void> remind(String title, String text, UpiApp? app, {Duration settle = const Duration(seconds: 5)}) async {
     try {
-      if (await _ch.invokeMethod<bool>('allowReminders') ?? false) {
-        await _ch.invokeMethod<void>('remind', {'title': title, 'text': text});
-      }
+      final notify = await _ch.invokeMethod<bool>('allowReminders') ?? false;
+      await _ch.invokeMethod<void>('remind', {
+        'title': title,
+        'text': text,
+        'notify': notify,
+        'package': app?.package,
+        'settleMs': settle.inMilliseconds,
+      });
     } on PlatformException {
       // Only a convenience: Home still asks.
+    }
+  }
+
+  static Future<ReturnAccess> returnAccess() async {
+    try {
+      final m = await _ch.invokeMapMethod<String, bool>('returnAccess');
+      return ReturnAccess(screens: m?['screens'] ?? false, front: m?['front'] ?? false);
+    } on PlatformException {
+      return const ReturnAccess(screens: false, front: false);
+    }
+  }
+
+  /// Opens a phone settings page: `screens`, `front` or `info`.
+  static Future<bool> openSetting(String which) async {
+    try {
+      return await _ch.invokeMethod<bool>('openSetting', {'which': which}) ?? false;
+    } on PlatformException {
+      return false;
     }
   }
 

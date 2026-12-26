@@ -258,7 +258,8 @@ class _PaySheetState extends State<PaySheet> {
     return null;
   }
 
-  Future<void> _submit() async {
+  /// [pick] lets you choose the app even for a person, where GPay is the default.
+  Future<void> _submit({bool pick = false}) async {
     final problem = _problem;
     if (problem != null) {
       toast(context, problem);
@@ -291,11 +292,11 @@ class _PaySheetState extends State<PaySheet> {
         final vpa = _vpa.text.trim();
         final payee = _payee.text.trim().isEmpty ? vpa : _payee.text.trim();
         FocusScope.of(context).unfocus();
-        // Only Google Pay can open a payment to a person filled in, so there's
-        // nothing to choose from unless it isn't installed.
-        final only = _toPerson ? await Upi.personApp() : null;
+        // Only Google Pay can open a payment to a person filled in, so it's the
+        // default for people.
+        final only = _toPerson && !pick ? await Upi.personApp() : null;
         if (!mounted) return;
-        final app = only ?? await UpiPicker.show(context, amount: _paise, payee: payee, lastUsed: store.lastUpiApp);
+        final app = only ?? await UpiPicker.show(context, amount: _paise, payee: payee, lastUsed: store.lastUpiApp, toPerson: _toPerson);
         if (app == null || !mounted) return;
         // Read now: the sheet is gone by the time "Try again" runs.
         final (amount, account, category) = (_paise, _account, _category);
@@ -365,11 +366,11 @@ class _PaySheetState extends State<PaySheet> {
           merchant
               ? 'Nothing was saved. If money left your account, it comes back on its own, usually within 30 minutes.\n\n'
                   'You can pay inside ${app.label} instead: Karmify copies the UPI ID and opens the app. '
-                  'Come back afterwards and Home will ask if it went through.'
+                  'Karmify asks if it went through when you\'re back.'
               : 'Nothing was saved. If money left your account, it comes back on its own, usually within 30 minutes.\n\n'
                   'Some banks block payments to a personal UPI ID when another app starts them. '
                   'Pay inside ${app.label} instead: Karmify copies the UPI ID and opens the app. '
-                  'Come back afterwards and Home will ask if it went through.',
+                  'Karmify asks if it went through when you\'re back.',
           style: body(14, color: K.muted, height: 1.45),
         ),
         actions: [
@@ -591,14 +592,21 @@ class _PaySheetState extends State<PaySheet> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-            child: Pill(
-              _busy ? 'Working…' : cta,
-              onTap: _busy ? null : _submit,
-              style: PillStyle.lime,
-              height: 58,
-              icon: Icons.arrow_forward_rounded,
-              expand: true,
-            ),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Pill(
+                _busy ? 'Working…' : cta,
+                onTap: _busy ? null : _submit,
+                style: PillStyle.lime,
+                height: 58,
+                icon: Icons.arrow_forward_rounded,
+                expand: true,
+              ),
+              if (_toPerson && _hasPersonApp)
+                TextButton(
+                  onPressed: _busy ? null : () => _submit(pick: true),
+                  child: Text('Pay with another app', style: body(14, color: K.muted)),
+                ),
+            ]),
           ),
         ]),
       ),

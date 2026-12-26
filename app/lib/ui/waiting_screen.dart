@@ -6,7 +6,9 @@ import '../core/money.dart';
 import '../core/note_parser.dart';
 import '../data/models.dart';
 import '../data/store.dart';
+import '../platform/upi.dart';
 import 'done_screen.dart';
+import 'return_setup_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -48,6 +50,7 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
   late _Stage _stage = widget.back ? _Stage.asking : _Stage.paying;
   bool _left = false; // gone to the UPI app
   bool _busy = false; // answering, so ignore a second tap
+  bool _comesBack = true; // by itself; offer to turn it on when it doesn't
   Store? _store;
 
   @override
@@ -57,6 +60,12 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
     // The UPI app may already be in front by the time this screen is built.
     final now = WidgetsBinding.instance.lifecycleState;
     _left = now == AppLifecycleState.paused || now == AppLifecycleState.hidden;
+    _checkReturn();
+  }
+
+  Future<void> _checkReturn() async {
+    final a = await Upi.returnAccess();
+    if (mounted) setState(() => _comesBack = a.ready);
   }
 
   @override
@@ -70,6 +79,7 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkReturn(); // maybe just turned on
     if (state == AppLifecycleState.paused) _left = true;
     if (state == AppLifecycleState.resumed && _left) {
       _left = false;
@@ -199,6 +209,18 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
                                 ]),
                               ),
                           ]),
+                        ),
+                      ],
+                      if (_stage == _Stage.asking && !_comesBack) ...[
+                        const SizedBox(height: 16),
+                        Pressable(
+                          semanticLabel: 'Set up coming back automatically',
+                          onTap: () => Navigator.push(context, ReturnSetupScreen.route()),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            child: Text('Want Karmify to come back by itself? Set it up',
+                                textAlign: TextAlign.center, style: body(14, weight: FontWeight.w500, color: K.lime)),
+                          ),
                         ),
                       ],
                     ]),

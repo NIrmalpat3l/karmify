@@ -8,18 +8,21 @@ import 'widgets.dart';
 /// Bottom sheet listing every UPI app installed on the phone, like a
 /// checkout page. Returns the app picked, or null.
 class UpiPicker extends StatelessWidget {
-  const UpiPicker({super.key, required this.amount, required this.payee, this.lastUsed});
+  const UpiPicker({super.key, required this.amount, required this.payee, this.lastUsed, this.toPerson = false});
   final Paise amount;
   final String payee;
   final String? lastUsed;
 
-  static Future<UpiApp?> show(BuildContext context, {required Paise amount, required String payee, String? lastUsed}) =>
+  /// Only Google Pay opens a payment to a person filled in; say so.
+  final bool toPerson;
+
+  static Future<UpiApp?> show(BuildContext context, {required Paise amount, required String payee, String? lastUsed, bool toPerson = false}) =>
       showModalBottomSheet<UpiApp>(
         context: context,
         backgroundColor: K.surface,
         isScrollControlled: true,
         shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-        builder: (_) => UpiPicker(amount: amount, payee: payee, lastUsed: lastUsed),
+        builder: (_) => UpiPicker(amount: amount, payee: payee, lastUsed: lastUsed, toPerson: toPerson),
       );
 
   @override
@@ -73,7 +76,12 @@ class UpiPicker extends StatelessWidget {
             },
           ),
           const SizedBox(height: 8),
-          Text('You confirm with your UPI PIN in that app, then come back here.', style: body(12, color: K.faint)),
+          Text(
+            toPerson
+                ? 'GPay opens filled in, up to ₹2,000. In other apps, scan the QR again or paste the UPI ID, which Karmify copies for you.'
+                : 'You confirm with your UPI PIN in that app, then come back here.',
+            style: body(12, color: K.muted, height: 1.4),
+          ),
         ]),
       ),
     );

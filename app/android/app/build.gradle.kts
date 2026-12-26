@@ -54,4 +54,5 @@ dependencies {
     // Draws the QR handed to a UPI app, and shares it safely.
     implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.core:core:1.13.1")
+    testImplementation("junit:junit:4.13.2")
 }

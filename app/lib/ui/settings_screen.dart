@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../platform/upi.dart';
 import 'accounts_screen.dart';
+import 'return_setup_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -96,6 +97,25 @@ class SettingsScreen extends StatelessWidget {
         const SizedBox(height: 22),
         Rise(
           delay: stagger(2, stepMs: 60),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const SectionLabel('After you pay'),
+            KCard(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: row(
+                'Come back automatically',
+                'Karmify returns by itself after you enter your UPI PIN in another app',
+                last: true,
+                trailing: TextButton(
+                  onPressed: () => Navigator.push(context, ReturnSetupScreen.route()),
+                  child: Text('Open', style: body(14, weight: FontWeight.w600, color: K.lime)),
+                ),
+              ),
+            ),
+          ]),
+        ),
+        const SizedBox(height: 22),
+        Rise(
+          delay: stagger(3, stepMs: 60),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             const SectionLabel('Privacy'),
             KCard(

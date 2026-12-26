@@ -1,9 +1,7 @@
 package app.karmify.karmify
 
 import android.Manifest
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -14,7 +12,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
-import androidx.core.app.NotificationCompat
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
@@ -44,7 +42,6 @@ class MainActivity : FlutterActivity() {
     private val upiRequestCode = 7001
     private var pendingPayment: MethodChannel.Result? = null
     private val notifyRequestCode = 7002
-    private val reminderId = 1
     private var pendingNotify: MethodChannel.Result? = null
     private var shareChannel: MethodChannel? = null
     private var shareReady = false // Dart is listening
@@ -84,9 +81,21 @@ class MainActivity : FlutterActivity() {
                 }
                 "allowReminders" -> askToNotify(result)
                 "remind" -> {
-                    remind(call.argument<String>("title") ?: "", call.argument<String>("text") ?: "")
+                    val title = call.argument<String>("title") ?: ""
+                    val text = call.argument<String>("text") ?: ""
+                    val pkg = call.argument<String>("package")
+                    if (pkg != null && ReturnWatch.canSeeScreens(this)) {
+                        val settle = call.argument<Number>("settleMs")?.toLong() ?: 5000L
+                        try { ReturnWatch.start(this, pkg, title, text, settle) } catch (e: Exception) { Reminder.show(this, title, text) }
+                    } else if (call.argument<Boolean>("notify") == true) {
+                        Reminder.show(this, title, text)
+                    }
                     result.success(null)
                 }
+                "returnAccess" -> result.success(mapOf(
+                    "screens" to ReturnWatch.canSeeScreens(this),
+                    "front" to ReturnWatch.canComeForward(this)))
+                "openSetting" -> result.success(openSetting(call.argument<String>("which")))
                 "sendQr" -> {
                     val uri = call.argument<String>("uri")
                     val pkg = call.argument<String>("package")
@@ -181,29 +190,27 @@ class MainActivity : FlutterActivity() {
         pendingNotify = null
     }
 
-    private fun remind(title: String, text: String) {
-        val nm = getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(NotificationChannel("payments", "Payments to confirm", NotificationManager.IMPORTANCE_DEFAULT)
-                .apply { setSound(null, null) })
+    /** Opens the phone's page for one permission, on Karmify's row if it can. */
+    private fun openSetting(which: String?): Boolean {
+        val action = when (which) {
+            "screens" -> Settings.ACTION_USAGE_ACCESS_SETTINGS
+            "front" -> Settings.ACTION_MANAGE_OVERLAY_PERMISSION
+            else -> Settings.ACTION_APPLICATION_DETAILS_SETTINGS
         }
-        val back = PendingIntent.getActivity(this, 0,
-            Intent(this, MainActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        nm.notify(reminderId, NotificationCompat.Builder(this, "payments")
-            .setSmallIcon(R.drawable.ic_note)
-            .setColor(0xFFD4FF3A.toInt())
-            .setContentTitle(title)
-            .setContentText(text)
-            .setContentIntent(back)
-            .setAutoCancel(true)
-            .build())
+        for (intent in listOf(Intent(action, Uri.parse("package:$packageName")), Intent(action))) {
+            try {
+                startActivity(intent)
+                return true
+            } catch (e: Exception) { /* some phones only have the full list */ }
+        }
+        return false
     }
 
     override fun onResume() {
         super.onResume()
-        getSystemService(NotificationManager::class.java).cancel(reminderId) // you're back
+        // You're back.
+        ReturnWatch.stop(this)
+        getSystemService(NotificationManager::class.java).cancel(Reminder.ID)
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -18,11 +18,16 @@ void main() {
 
   late Store store;
   late Directory dir;
+  var comesBack = false;
 
   // The phone side: the QR is handed over and nothing else happens.
   void phone(WidgetTester tester) {
     final m = tester.binding.defaultBinaryMessenger;
-    m.setMockMethodCallHandler(const MethodChannel('karmify/upi'), (c) async => c.method == 'sendQr' || c.method == 'open');
+    m.setMockMethodCallHandler(const MethodChannel('karmify/upi'), (c) async => switch (c.method) {
+          'returnAccess' => {'screens': comesBack, 'front': comesBack},
+          'remind' => null,
+          _ => true,
+        });
     m.setMockMethodCallHandler(SystemChannels.platform, (c) async => null);
   }
 
@@ -111,11 +116,27 @@ void main() {
     expect(find.text('Close'), findsOneWidget);
   });
 
+  testWidgets('offers to come back by itself only until it is set up', (tester) async {
+    comesBack = false;
+    await show(tester);
+    expect(find.textContaining('come back by itself'), findsNothing); // not while paying
+    leaveAndReturn(tester);
+    await settle(tester);
+    expect(find.textContaining('come back by itself'), findsOneWidget);
+
+    comesBack = true; // turned on in the phone's Settings
+    leaveAndReturn(tester);
+    await settle(tester);
+    expect(find.textContaining('come back by itself'), findsNothing);
+    comesBack = false;
+  });
+
   testWidgets('fits a small phone with large text', (tester) async {
     await show(tester);
     tester.view.physicalSize = const Size(960, 1700);
     tester.platformDispatcher.textScaleFactorTestValue = 1.5;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    leaveAndReturn(tester);
     await settle(tester);
     expect(tester.takeException(), isNull);
   });

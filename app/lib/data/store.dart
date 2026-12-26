@@ -290,6 +290,9 @@ class Store extends ChangeNotifier {
     }
 
     final uri = Upi.payUri(vpa: vpa, name: payee, amount: amount, note: parseNote(note, amount).description, qrRaw: qrRaw);
+    // Shopping-style payments usually return on their own, with a result worth
+    // waiting for, so step in later.
+    await Upi.remind('Paid ${inr(amount)} to $payee?', 'Tap to save it in Karmify', app, settle: const Duration(seconds: 8));
     final r = await Upi.payWith(app, uri);
     switch (r.status) {
       case UpiStatus.success:
@@ -341,7 +344,7 @@ class Store extends ChangeNotifier {
   }) async {
     final p = PendingPayment(amount, note, payee, vpa, DateTime.now(), via: app.label, accountId: accountId, category: category);
     await _wait(p);
-    await Upi.remind('Paid ${inr(amount)} to $payee?', 'Tap to save it in Karmify');
+    await Upi.remind('Paid ${inr(amount)} to $payee?', 'Tap to save it in Karmify', app);
     await _db.setMeta('last_upi_app', app.package);
     lastUpiApp = app.package;
     await Clipboard.setData(ClipboardData(text: vpa));
