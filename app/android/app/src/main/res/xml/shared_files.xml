@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The only folder Karmify can hand to another app: the QR being paid. -->
+<paths>
+    <cache-path name="qr" path="qr/"/>
+</paths>

@@ -259,6 +259,7 @@ class TxnTile extends StatelessWidget {
     // Inside an account's own screen its name would repeat on every row.
     final shownFrom = viewingAccount != null && viewingAccount == t.accountId ? null : from;
     final String title, sub;
+    String? about;
     final IconData icon;
     final Color mark, amountColor;
     final String sign;
@@ -273,7 +274,11 @@ class TxnTile extends StatelessWidget {
       amountColor = incoming ? K.blue : K.text;
     } else {
       final parsed = t.tagged && t.isPayment ? parseNote(t.note!, t.amount) : null;
-      title = parsed?.description ?? (t.isIncome ? (t.note ?? t.counterparty ?? 'Money in') : t.party);
+      if (t.isPayment) {
+        (:title, :about) = paymentTitle(t);
+      } else {
+        title = t.note ?? t.counterparty ?? 'Money in';
+      }
       final who = parsed == null || parsed.personal
           ? null
           : parsed.shares.map((s) => s.person == meKey ? 'You' : store.person(s.person).name).join(', ');
@@ -313,6 +318,10 @@ class TxnTile extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(15, weight: FontWeight.w600)),
               const SizedBox(height: 2),
+              if (about != null) ...[
+                Text(about, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(13, color: K.text)),
+                const SizedBox(height: 2),
+              ],
               Text(sub, maxLines: 2, overflow: TextOverflow.ellipsis, style: body(12, color: needsNote ? K.coral : K.muted)),
             ]),
           ),
@@ -382,8 +391,8 @@ class TxnDayList extends StatelessWidget {
   }
 }
 
-void toast(BuildContext context, String msg) {
+void toast(BuildContext context, String msg, {int ms = 2400}) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(milliseconds: 2400)));
+    ..showSnackBar(SnackBar(content: Text(msg), duration: Duration(milliseconds: ms)));
 }

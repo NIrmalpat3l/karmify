@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../core/categories.dart';
 import '../core/money.dart';
 import '../core/note_parser.dart';
+import '../core/receipt_parser.dart';
 import '../data/models.dart';
 import '../platform/scanner.dart';
 import '../platform/upi.dart';
@@ -19,10 +20,22 @@ enum SheetMode { pay, tag }
 /// Full-screen sheet used both to start a new payment and to tag one that
 /// has no note yet.
 class PaySheet extends StatefulWidget {
-  const PaySheet.pay({super.key, this.scanOnOpen = false}) : txn = null, mode = SheetMode.pay;
-  const PaySheet.tag(Txn this.txn, {super.key}) : mode = SheetMode.tag, scanOnOpen = false;
+  const PaySheet.pay({super.key, this.scanOnOpen = false, this.alreadyPaid = false})
+      : txn = null, mode = SheetMode.pay, receipt = null, pending = null;
+  const PaySheet.tag(Txn this.txn, {super.key})
+      : mode = SheetMode.tag, scanOnOpen = false, alreadyPaid = false, receipt = null, pending = null;
+
+  /// A payment read from a shared receipt. [pending] is the payment started
+  /// from Karmify that it belongs to, whose note and people are kept.
+  const PaySheet.receipt(Receipt this.receipt, {super.key, this.pending})
+      : mode = SheetMode.pay, txn = null, scanOnOpen = false, alreadyPaid = true;
   final SheetMode mode;
   final Txn? txn;
+  final Receipt? receipt;
+  final PendingPayment? pending;
+
+  /// Start on "Already paid".
+  final bool alreadyPaid;
 
   /// Open the QR scanner as soon as the sheet appears.
   final bool scanOnOpen;
@@ -44,8 +57,9 @@ class PaySheet extends StatefulWidget {
 }
 
 class _PaySheetState extends State<PaySheet> {
-  late final _amount = TextEditingController(text: widget.txn == null ? '' : _rupees(widget.txn!.amount));
-  late final _draft = draftFromNote(widget.txn?.note ?? '');
+  late final Paise? _known = widget.txn?.amount ?? widget.pending?.amount ?? widget.receipt?.amount;
+  late final _amount = TextEditingController(text: _known == null ? '' : _rupees(_known));
+  late final _draft = draftFromNote(widget.txn?.note ?? widget.pending?.note ?? '');
   late final _desc = TextEditingController(text: _draft.description);
   late final List<String> _with = _draft.people.isEmpty ? [meKey] : [..._draft.people];
   late final Map<String, TextEditingController> _fixed = {
@@ -54,7 +68,7 @@ class _PaySheetState extends State<PaySheet> {
   late bool _custom = _draft.fixed.isNotEmpty;
 
   /// The category you picked; null while Karmify's guess is used.
-  late SpendCategory? _picked = widget.txn?.category;
+  late SpendCategory? _picked = widget.txn?.category ?? widget.pending?.category;
 
   SpendCategory get _guess => guessCategory(
         description: _desc.text,
@@ -63,17 +77,35 @@ class _PaySheetState extends State<PaySheet> {
         mcc: _qr?.mcc,
       );
   SpendCategory get _category => _picked ?? _guess;
-  final _vpa = TextEditingController();
-  final _payee = TextEditingController();
+  late final _vpa = TextEditingController(text: widget.receipt?.vpa ?? widget.pending?.vpa ?? '');
+  late final _payee = TextEditingController(text: widget.receipt?.payee ?? widget.pending?.payee ?? '');
   final _noteFocus = FocusNode();
   final _amountFocus = FocusNode();
-  bool _recordOnly = false;
+  late bool _recordOnly = widget.alreadyPaid;
+  late bool _editPayee = widget.receipt != null && _payee.text.isEmpty;
   bool _busy = false;
+  bool _hasPersonApp = false;
   int? _accountId;
   bool _accountSet = false;
   UpiQr? _qr; // vendor read from a scanned QR
 
   bool get _tag => widget.mode == SheetMode.tag;
+
+  /// Paying a person now, rather than a shop or something already paid.
+  bool get _toPerson => !_tag && !_recordOnly && !(_qr != null && _qr!.merchant && _qr!.vpa == _vpa.text.trim());
+
+  /// UPI can't pay from cash, and a credit card can only pay shops.
+  Set<AccountKind> get _hidden => _tag || _recordOnly
+      ? const {}
+      : {AccountKind.cash, if (_toPerson) AccountKind.card};
+
+  /// The chosen account, or the first usable one if that kind can't pay here.
+  int? get _account {
+    final store = StoreScope.read(context);
+    final a = store.account(_accountId);
+    if (a == null || !_hidden.contains(a.kind)) return _accountId;
+    return store.activeAccounts.where((x) => !_hidden.contains(x.kind)).firstOrNull?.id;
+  }
 
   static String _rupees(Paise p) => p % 100 == 0 ? '${p ~/ 100}' : (p / 100).toStringAsFixed(2);
 
@@ -87,6 +119,11 @@ class _PaySheetState extends State<PaySheet> {
       c.addListener(() => setState(() {}));
     }
     _desc.addListener(_onDesc);
+    if (!_tag) {
+      Upi.personApp().then((a) {
+        if (mounted && a != null) setState(() => _hasPersonApp = true);
+      }, onError: (_) {});
+    }
     if (widget.scanOnOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(milliseconds: 350), _scan));
     }
@@ -130,7 +167,10 @@ class _PaySheetState extends State<PaySheet> {
     super.didChangeDependencies();
     if (!_accountSet) {
       _accountSet = true;
-      _accountId = _tag ? widget.txn!.accountId : StoreScope.read(context).defaultAccountId;
+      final store = StoreScope.read(context);
+      _accountId = _tag
+          ? widget.txn!.accountId
+          : store.accountEnding(widget.receipt?.last4)?.id ?? widget.pending?.accountId ?? store.defaultAccountId;
     }
   }
 
@@ -237,7 +277,7 @@ class _PaySheetState extends State<PaySheet> {
     final note = _note.trim();
     try {
       if (_tag) {
-        final t = await store.tag(widget.txn!.withAccount(_accountId), note, category: _category);
+        final t = await store.tag(widget.txn!.withAccount(_account), note, category: _category);
         nav.pushReplacement(DoneScreen.route(t, label: 'Split saved'));
       } else if (_recordOnly) {
         final t = await store.recordManual(
@@ -245,34 +285,45 @@ class _PaySheetState extends State<PaySheet> {
           note: note,
           payee: _payee.text.trim().isEmpty ? null : _payee.text.trim(),
           vpa: _vpa.text.trim().isEmpty ? null : _vpa.text.trim(),
-          accountId: _accountId,
+          accountId: _account,
           category: _category,
+          at: widget.receipt?.at,
+          via: widget.receipt == null ? null : (widget.pending?.via ?? 'UPI'),
+          reference: widget.receipt?.reference,
+          source: widget.receipt == null ? 'manual' : 'receipt',
         );
-        nav.pushReplacement(DoneScreen.route(t, label: 'Recorded'));
+        if (widget.pending case final p?) await store.dropPending(p);
+        nav.pushReplacement(DoneScreen.route(t, label: widget.receipt == null ? 'Recorded' : 'Split saved'));
       } else {
         final vpa = _vpa.text.trim();
         final payee = _payee.text.trim().isEmpty ? vpa : _payee.text.trim();
         FocusScope.of(context).unfocus();
-        final app = await UpiPicker.show(context, amount: _paise, payee: payee, lastUsed: store.lastUpiApp);
+        // Only Google Pay can open a payment to a person filled in, so there's
+        // nothing to choose from unless it isn't installed.
+        final only = _toPerson ? await Upi.personApp() : null;
+        if (!mounted) return;
+        final app = only ?? await UpiPicker.show(context, amount: _paise, payee: payee, lastUsed: store.lastUpiApp);
         if (app == null || !mounted) return;
         // Banks decline payments to a personal UPI ID when another app starts
         // them, even after the PIN. So for people, Karmify copies the UPI ID
         // and opens the app; the payment is made there and confirmed on Home.
-        final merchant = _qr != null && _qr!.vpa == vpa && _qr!.merchant;
-        if (!merchant) {
-          final opened = await store.payInsideApp(
+        if (_toPerson) {
+          final r = await store.payInsideApp(
             amount: _paise,
             note: note,
             payee: payee,
             vpa: vpa,
             app: app,
-            accountId: _accountId,
+            accountId: _account,
             category: _category,
+            qrRaw: _qr != null && _qr!.vpa == vpa ? _qr!.raw : null,
           );
           if (!mounted) return;
           toast(
             context,
-            opened
+            r.filled
+                ? 'Finish paying in ${app.label}, then come back.'
+                : r.opened
                 ? 'UPI ID copied. Pay ${inr(_paise)} in ${app.label}, then come back.'
                 : 'Couldn\'t open ${app.label}. Open it yourself; the UPI ID is copied.',
           );
@@ -286,7 +337,7 @@ class _PaySheetState extends State<PaySheet> {
           payee: payee,
           vpa: vpa,
           app: app,
-          accountId: _accountId,
+          accountId: _account,
           category: _category,
           qrRaw: qrRaw,
         );
@@ -305,11 +356,12 @@ class _PaySheetState extends State<PaySheet> {
               payee: payee,
               vpa: vpa,
               app: app,
-              accountId: _accountId,
+              accountId: _account,
               category: _category,
+              qrRaw: qrRaw,
             );
             if (!mounted) return;
-            if (!opened) toast(context, 'Couldn\'t open ${app.label}. Open it yourself; the UPI ID is copied.');
+            if (!opened.opened) toast(context, 'Couldn\'t open ${app.label}. Open it yourself; the UPI ID is copied.');
             nav.pop();
           case UpiStatus.submitted:
           case UpiStatus.unknown:
@@ -360,13 +412,14 @@ class _PaySheetState extends State<PaySheet> {
     final store = StoreScope.of(context);
     final parsed = parseNote(_note, _paise);
     final t = widget.txn;
-    final cta = _tag
+    final receipt = widget.receipt;
+    final cta = _tag || receipt != null
         ? 'Save split'
         : _recordOnly
             ? 'Record ${inr(_paise)}'
-            : _qr != null && _qr!.merchant && _qr!.vpa == _vpa.text.trim()
-                ? 'Pay ${inr(_paise)} with UPI app'
-                : 'Pay ${inr(_paise)} in UPI app';
+            : _toPerson && _hasPersonApp
+                ? 'Pay ${inr(_paise)} with GPay'
+                : 'Pay ${inr(_paise)} with UPI app';
 
     return Scaffold(
       body: SafeArea(
@@ -384,7 +437,7 @@ class _PaySheetState extends State<PaySheet> {
                   child: const Icon(Icons.close_rounded, size: 20, color: K.text),
                 ),
               ),
-              Expanded(child: Center(child: Text(_tag ? 'Edit payment' : 'New payment', style: display(17, weight: FontWeight.w700)))),
+              Expanded(child: Center(child: Text(_tag ? 'Edit payment' : receipt != null ? 'From your receipt' : 'New payment', style: display(17, weight: FontWeight.w700)))),
               if (_tag)
                 RoundIconButton(icon: Icons.delete_outline_rounded, label: 'Delete payment', color: K.coral, onTap: _delete)
               else
@@ -417,10 +470,10 @@ class _PaySheetState extends State<PaySheet> {
                           ),
                         ]),
                       ),
-                      Text(t.source == 'app' ? 'via UPI app' : 'manual', style: body(12, color: K.muted)),
+                      Text(switch (t.source) { 'app' => 'via UPI app', 'receipt' => 'from receipt', _ => 'manual' }, style: body(12, color: K.muted)),
                     ]),
                   )
-                else
+                else if (receipt == null)
                   Row(children: [
                     Expanded(
                       child: _SegButton(label: 'Pay with UPI app', on: !_recordOnly, onTap: () => setState(() => _recordOnly = false)),
@@ -440,7 +493,7 @@ class _PaySheetState extends State<PaySheet> {
                       controller: _amount,
                       focusNode: _amountFocus,
                       readOnly: _tag,
-                      autofocus: !_tag && !widget.scanOnOpen,
+                      autofocus: !_tag && !widget.scanOnOpen && (receipt == null || receipt.amount == null),
                       keyboardType: rupeeKeyboard,
                       inputFormatters: rupeeInput,
                       style: display(60),
@@ -455,7 +508,14 @@ class _PaySheetState extends State<PaySheet> {
                     ),
                   ),
                 ]),
-                if (!_tag && _qr != null && !_recordOnly) ...[
+                if (receipt != null && receipt.amount != null && !receipt.amountSure && widget.pending == null)
+                  Center(
+                    child: Text('Check this amount against the receipt', style: body(13, weight: FontWeight.w600, color: K.coral)),
+                  ),
+                if (receipt != null && !_editPayee) ...[
+                  const SizedBox(height: 8),
+                  _ReceiptCard(name: _payee.text, receipt: receipt, onEdit: () => setState(() => _editPayee = true)),
+                ] else if (!_tag && _qr != null && !_recordOnly) ...[
                   const SizedBox(height: 8),
                   _VendorCard(qr: _qr!, onRescan: _scan, onEdit: () => setState(() => _qr = null)),
                 ] else if (!_tag) ...[
@@ -521,7 +581,8 @@ class _PaySheetState extends State<PaySheet> {
                 if (store.activeAccounts.isNotEmpty) ...[
                   SectionLabel(_recordOnly || _tag ? 'Paid from' : 'Paying from'),
                   AccountPicker(
-                    selected: _accountId,
+                    selected: _account,
+                    hide: _hidden,
                     noneLabel: _tag && _accountId == null ? 'No account' : null,
                     onChanged: (id) => setState(() => _accountId = id),
                   ),
@@ -540,6 +601,14 @@ class _PaySheetState extends State<PaySheet> {
                   ),
                 const SizedBox(height: 16),
                 _Preview(parsed: parsed),
+                if (_toPerson && _hasPersonApp && _paise > Upi.qrShareLimit)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(
+                      'Over ₹2,000 GPay can\'t open filled in. Karmify copies the UPI ID and you paste it there.',
+                      style: body(12, color: K.muted, height: 1.4),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -558,6 +627,46 @@ class _PaySheetState extends State<PaySheet> {
       ),
     );
   }
+}
+
+/// Who a shared receipt says you paid, with its date and reference.
+class _ReceiptCard extends StatelessWidget {
+  const _ReceiptCard({required this.name, required this.receipt, required this.onEdit});
+  final String name;
+  final Receipt receipt;
+  final VoidCallback onEdit;
+  @override
+  Widget build(BuildContext context) => Rise(
+        child: KCard(
+          radius: 20,
+          padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+          child: Row(children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(color: K.lime, borderRadius: BorderRadius.circular(14)),
+              child: const Icon(Icons.receipt_long_rounded, color: K.bg, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(15, weight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                Text(
+                  [
+                    if (receipt.at != null) relTime(receipt.at!),
+                    if (receipt.reference != null) 'UPI ${receipt.reference}',
+                  ].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: mono(12, weight: FontWeight.w400, color: K.muted),
+                ),
+              ]),
+            ),
+            IconButton(onPressed: onEdit, tooltip: 'Change who you paid', icon: const Icon(Icons.edit_outlined, color: K.muted, size: 20)),
+          ]),
+        ),
+      );
 }
 
 /// The vendor read from a scanned QR.
