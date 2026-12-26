@@ -11,7 +11,7 @@ always know what's left in each.
 
 ## Download
 
-**[⬇ Download Karmify for Android (APK, 39 MB)](https://github.com/NIrmalpat3l/karmify/raw/main/releases/karmify.apk)**
+**[⬇ Download Karmify for Android (APK, 45 MB)](https://github.com/NIrmalpat3l/karmify/raw/main/releases/karmify.apk)**
 
 Works on almost every Android phone from the last several years (64-bit, Android 7.0+).
 Older 32-bit phone? Use [karmify-armv7.apk](https://github.com/NIrmalpat3l/karmify/raw/main/releases/karmify-armv7.apk) instead.
@@ -20,10 +20,10 @@ To install: open the downloaded file on your phone and allow installing from
 your browser or file manager when Android asks. If Google Play Protect shows a
 warning, tap **Install anyway**. It warns because the app isn't from the Play
 Store, not because anything was found. Karmify never asks for SMS, contacts or
-access to other apps' notifications. It only asks to show its own reminder after
-you pay.
+access to other apps' notifications. It asks for the camera to scan QRs, and to
+show its own reminder after you pay.
 
-> Version 0.4.0. It's signed with a development key: updates install over it,
+> Version 0.5.0. It's signed with a development key: updates install over it,
 > but a future Play Store version would need a fresh install. See
 > [CHANGELOG.md](CHANGELOG.md) for what changed.
 
@@ -84,8 +84,8 @@ bar per category. Tap a category to see its payments.
 
 Everything stays on your phone, in a local database. There is no server, no
 account and no analytics. Karmify never reads your SMS. Shared receipts are read
-on the phone by Google's ML Kit and the picture is deleted right after. The QR scanner is
-Google's, so the app doesn't need camera permission either.
+on the phone by Google's ML Kit and the picture is deleted right after. The camera is only
+used while the scanner is open, and nothing it sees is saved.
 
 ## Good to know
 

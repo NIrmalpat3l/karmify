@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0: Karmify's own scanner
+
+- **A new scanner screen** in Karmify's look, with a light for dark places and
+  a shortcut to type the UPI ID instead. A QR that isn't for UPI is pointed
+  out, and scanning continues.
+- **Camera permission.** Android asks for it the first time you scan. If you
+  say no, you can still scan with Google's scanner, which doesn't need it.
+- The download is 6 MB bigger because QR reading works offline from the first
+  scan.
+
 ## 0.4.0: Pay people from Karmify, and share receipts
 
 - **Paying a person opens filled in.** Scan their QR, enter the amount and tap
