@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../platform/share_inbox.dart';
+import '../platform/upi.dart';
 import 'accounts_screen.dart';
 import 'activity_screen.dart';
 import 'home_screen.dart';
@@ -21,10 +22,12 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> {
   int _tab = 0;
   bool _receiptComing = false;
+  late final AppLifecycleListener _life;
 
   @override
   void initState() {
     super.initState();
+    _life = AppLifecycleListener(onResume: Upi.forgetApps);
     // After the first frame, so there's a screen to open the receipt on.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ShareInbox.listen(
@@ -49,13 +52,14 @@ class _ShellState extends State<Shell> {
       if (!mounted || _receiptComing) return;
       final p = StoreScope.read(context).waiting.firstOrNull;
       if (p == null || DateTime.now().difference(p.startedAt).inMinutes >= 30) return;
-      if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.of(context).push(WaitingScreen.route(p, back: true));
+      if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.of(context).push(WaitingScreen.route(p));
     });
   }
 
   @override
   void dispose() {
     ShareInbox.stop();
+    _life.dispose();
     super.dispose();
   }
 

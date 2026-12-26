@@ -9,6 +9,10 @@ import '../platform/upi.dart';
 import 'db.dart';
 import 'models.dart';
 
+/// How handing a payment to a UPI app went. [status] is the app's own reply,
+/// null when it doesn't give one; [txn] is set once it's saved.
+typedef Handoff = ({bool opened, bool filled, UpiStatus? status, Txn? txn});
+
 /// App state. Everything is small enough to keep in memory; the database is
 /// the source of truth and is reloaded after every change.
 ///
@@ -268,92 +272,82 @@ class Store extends ChangeNotifier {
 
   // ---------- paying through a UPI app ----------
 
-  /// Saves the note, opens [app] to pay, and reads its reply.
+  /// Opens [app] with the payment filled in and reads its reply.
   /// - success: the split is saved right away
   /// - cancelled / failed: nothing is saved
-  /// - no clear reply: kept as pending; Home asks whether it went through
-  Future<({UpiStatus status, Txn? txn, PendingPayment payment})> startUpiPayment({
-    required Paise amount,
-    required String note,
-    required String payee,
-    required String vpa,
-    UpiApp? app,
-    int? accountId,
-    SpendCategory? category,
-    String? qrRaw,
-  }) async {
-    final p = PendingPayment(amount, note, payee, vpa, DateTime.now(), via: app?.label, accountId: accountId, category: category);
+  /// - no clear reply: kept waiting until you say whether it went through
+  Future<Handoff> startUpiPayment(PendingPayment p, {required UpiApp app, String? qrRaw}) async {
     await _wait(p);
-    if (app != null) {
-      await _db.setMeta('last_upi_app', app.package);
-      lastUpiApp = app.package;
-    }
-
-    final uri = Upi.payUri(vpa: vpa, name: payee, amount: amount, note: parseNote(note, amount).description, qrRaw: qrRaw);
+    await _used(app);
+    final uri = _payUri(p, qrRaw);
     // Shopping-style payments usually return on their own, with a result worth
     // waiting for, so step in later.
-    await Upi.remind('Paid ${inr(amount)} to $payee?', 'Tap to save it in Karmify', app, settle: const Duration(seconds: 8));
+    await Upi.remind('Paid ${inr(p.amount)} to ${p.payee}?', 'Tap to save it in Karmify', app,
+        amount: Upi.hasAmount(uri) ? null : p.amount, settle: const Duration(seconds: 9));
     final r = await Upi.payWith(app, uri);
+    if (r.notOpened) {
+      await Clipboard.setData(ClipboardData(text: p.vpa));
+      return (opened: false, filled: false, status: null, txn: null);
+    }
+    Txn? t;
     switch (r.status) {
       case UpiStatus.success:
+        // Already answered, or saved from its receipt, while the app was open.
+        if (!isWaiting(p)) break;
         await dropPending(p);
-        final t = await recordManual(
-          amount: amount,
-          note: note,
-          payee: payee,
-          vpa: vpa,
-          via: app?.label ?? 'UPI',
+        t = await recordManual(
+          amount: p.amount,
+          note: p.note,
+          payee: p.payee,
+          vpa: p.vpa,
+          via: app.label,
           at: p.startedAt,
           source: 'app',
           reference: r.reference,
-          accountId: accountId,
-          category: category,
+          accountId: p.accountId,
+          category: p.category,
         );
-        return (status: r.status, txn: t, payment: p);
       case UpiStatus.cancelled:
       case UpiStatus.failure:
         await dropPending(p);
-        return (status: r.status, txn: null, payment: p);
       case UpiStatus.submitted:
       case UpiStatus.unknown:
-        return (status: r.status, txn: null, payment: p);
     }
+    return (opened: true, filled: true, status: r.status, txn: t);
   }
 
   /// The user says a pending payment went through. Null if it was already
   /// answered, so a double tap can't save it twice.
   Future<Txn?> confirmPending(PendingPayment p) async {
-    if (!waiting.any((w) => w.startedAt == p.startedAt)) return null;
+    if (!isWaiting(p)) return null;
     await dropPending(p);
     return recordManual(amount: p.amount, note: p.note, payee: p.payee, vpa: p.vpa, via: p.via ?? 'UPI', at: p.startedAt, accountId: p.accountId, category: p.category);
   }
 
-  /// Fallback when a UPI app refuses a payment started from Karmify: copy the
-  /// UPI ID, open [app] so the user pays inside it, and keep the payment
-  /// waiting so Home asks whether it went through. Apps that take a QR
-  /// picture get one, and open with the payment filled in.
-  Future<({bool opened, bool filled, PendingPayment payment})> payInsideApp({
-    required Paise amount,
-    required String note,
-    required String payee,
-    required String vpa,
-    required UpiApp app,
-    int? accountId,
-    SpendCategory? category,
-    String? qrRaw,
-  }) async {
-    final p = PendingPayment(amount, note, payee, vpa, DateTime.now(), via: app.label, accountId: accountId, category: category);
+  /// For payments an app won't take by link: those to people, and any it
+  /// declined. Apps that read a QR picture get one and open filled in; for the
+  /// rest the UPI ID is copied. Stays waiting until you say it went through.
+  Future<Handoff> payInsideApp(PendingPayment p, {required UpiApp app, String? qrRaw}) async {
     await _wait(p);
-    await Upi.remind('Paid ${inr(amount)} to $payee?', 'Tap to save it in Karmify', app);
-    await _db.setMeta('last_upi_app', app.package);
-    lastUpiApp = app.package;
-    await Clipboard.setData(ClipboardData(text: vpa));
-    if (Upi.canSendQr(app, amount)) {
-      final uri = Upi.payUri(vpa: vpa, name: payee, amount: amount, note: parseNote(note, amount).description, qrRaw: qrRaw);
-      if (await Upi.sendQr(app, uri)) return (opened: true, filled: true, payment: p);
-    }
-    return (opened: await Upi.open(app), filled: false, payment: p);
+    await _used(app);
+    final fills = Upi.canSendQr(app, p.amount);
+    final uri = _payUri(p, qrRaw);
+    await Upi.remind('Paid ${inr(p.amount)} to ${p.payee}?', 'Tap to save it in Karmify', app,
+        vpa: fills ? null : p.vpa, amount: fills && Upi.hasAmount(uri) ? null : p.amount);
+    if (fills && await Upi.sendQr(app, uri)) return (opened: true, filled: true, status: null, txn: null);
+    await Clipboard.setData(ClipboardData(text: p.vpa));
+    return (opened: await Upi.open(app), filled: false, status: null, txn: null);
   }
+
+  String _payUri(PendingPayment p, String? qrRaw) =>
+      Upi.payUri(vpa: p.vpa, name: p.payee, amount: p.amount, note: parseNote(p.note, p.amount).description, qrRaw: qrRaw);
+
+  Future<void> _used(UpiApp app) async {
+    lastUpiApp = app.package;
+    await _db.setMeta('last_upi_app', app.package);
+  }
+
+  bool isWaiting(PendingPayment p) => waiting.any((w) => w.startedAt == p.startedAt);
 
   Future<void> _wait(PendingPayment p) => _saveWaiting([p, ...waiting]);
 

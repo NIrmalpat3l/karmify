@@ -55,6 +55,20 @@ void main() {
     });
   });
 
+  test('shop stickers without a merchant code still count as shops', () {
+    bool shop(String q) => parseUpiQr('upi://pay?$q')!.merchant;
+    expect(shop('pa=paytmqr281005050101@paytm&pn=Paytm%20Merchant'), true);
+    expect(shop('pa=Q123456789@ybl&pn=PhonePeMerchant&mc=0000&mode=02'), true);
+    expect(shop('pa=BHARATPE.900012345@fbpe&pn=BharatPe'), true);
+    expect(shop('pa=gpay-11200000000@okbizaxis&pn=Canteen'), true);
+    expect(shop('pa=shop@upi&pn=Shop&orgid=000000&sign=MEUC'), true);
+    // Payment apps sign people's QRs too: the shape in NPCI's linking spec.
+    expect(shop('pa=rahul@npci&pn=Rahul&mc=0000&mode=02&orgid=123456&sign=MEUC'), false);
+    for (final person in ['rahul@okaxis', '9876543210@ybl', 'quentin@ybl', 'amit.pos@oksbi', 'paytmuser1@ybl']) {
+      expect(shop('pa=$person&pn=X&mc=0000'), false, reason: person);
+    }
+  });
+
   group('payment link', () {
     test('typed UPI ID: plain P2P form, no transaction reference', () {
       final u = Upi.payUri(vpa: 'rahul@okhdfc', name: 'Rahul K', amount: 5050, note: 'chai');
@@ -66,6 +80,28 @@ void main() {
     test('merchant QR with its own amount is passed through untouched', () {
       const raw = 'upi://pay?pa=shop@ybl&pn=Shop&mc=5812&tr=ABC123&am=120.00&cu=INR&sign=XYZ';
       expect(Upi.payUri(vpa: 'shop@ybl', name: 'Shop', amount: 12000, note: 'lunch', qrRaw: raw), raw);
+    });
+
+    test('signed shop QR is never changed, even without an amount', () {
+      const raw = 'upi://pay?pa=shop@ybl&am=&pn=Shop&mc=5411&tn=&orgid=000000&sign=abc==';
+      final u = Upi.payUri(vpa: 'shop@ybl', name: 'Shop', amount: 34000, note: 'lunch', qrRaw: raw);
+      expect(u, raw);
+      expect(Upi.hasAmount(u), false);
+    });
+
+    test('a friend\'s signed QR becomes the plain form with the amount', () {
+      const raw = 'upi://pay?pa=rahul@npci&pn=Rahul&mc=0000&mode=02&orgid=123456&sign=abc';
+      final u = Upi.payUri(vpa: 'rahul@npci', name: 'Rahul', amount: 100, note: '', qrRaw: raw);
+      expect(u, 'upi://pay?pa=rahul%40npci&pn=Rahul&am=1.00&cu=INR');
+      expect(Upi.hasAmount(u), true);
+    });
+
+    test('a printed zero amount is replaced, not repeated', () {
+      const raw = 'upi://pay?pa=shop@ybl&am=0.00&pn=Shop&mc=5411&cu=INR';
+      final u = Upi.payUri(vpa: 'shop@ybl', name: 'Shop', amount: 34000, note: '', qrRaw: raw);
+      expect(u, 'upi://pay?pa=shop@ybl&pn=Shop&mc=5411&cu=INR&am=340.00');
+      expect(Upi.hasAmount('upi://pay?pa=a@b&am=0.50'), true);
+      expect(Upi.hasAmount(raw), false);
     });
 
     test('unsigned QR with an amount gains only the note', () {

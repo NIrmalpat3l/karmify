@@ -95,6 +95,9 @@ class _PaySheetState extends State<PaySheet> {
   /// Paying a person now, rather than a shop or something already paid.
   bool get _toPerson => !_tag && !_recordOnly && !(_qr != null && _qr!.merchant && _qr!.vpa == _vpa.text.trim());
 
+  /// The QR names its own amount, and the payment app will ask for exactly that.
+  bool get _amountSet => !_tag && !_recordOnly && (_qr?.amount ?? 0) > 0 && _qr!.vpa == _vpa.text.trim();
+
   /// UPI can't pay from cash, and a credit card can only pay shops.
   Set<AccountKind> get _hidden => _tag || _recordOnly
       ? const {}
@@ -291,98 +294,33 @@ class _PaySheetState extends State<PaySheet> {
       } else {
         final vpa = _vpa.text.trim();
         final payee = _payee.text.trim().isEmpty ? vpa : _payee.text.trim();
-        FocusScope.of(context).unfocus();
+        // The field itself, or it gets the focus back when the app list closes
+        // and the keyboard jumps up over the next screen.
+        FocusManager.instance.primaryFocus?.unfocus();
         // Only Google Pay can open a payment to a person filled in, so it's the
         // default for people.
         final only = _toPerson && !pick ? await Upi.personApp() : null;
         if (!mounted) return;
         final app = only ?? await UpiPicker.show(context, amount: _paise, payee: payee, lastUsed: store.lastUpiApp, toPerson: _toPerson);
         if (app == null || !mounted) return;
-        // Read now: the sheet is gone by the time "Try again" runs.
-        final (amount, account, category) = (_paise, _account, _category);
-        Future<void> payInside(String? raw) async {
-          Future<Handoff> go() => store.payInsideApp(
-                amount: amount,
-                note: note,
-                payee: payee,
-                vpa: vpa,
-                app: app,
-                accountId: account,
-                category: category,
-                qrRaw: raw,
-              );
-          final h = await go();
-          final waiting = WaitingScreen.route(h.payment, opened: h.opened, filled: h.filled, retry: go);
-          // The sheet can be closed while Android asks about notifications.
-          mounted ? nav.pushReplacement(waiting) : nav.push(waiting);
-        }
-
-        // Banks decline payments to a personal UPI ID when another app starts
-        // them, even after the PIN. So for people, Karmify copies the UPI ID
-        // and opens the app; the payment is made there and confirmed on return.
-        if (_toPerson) {
-          await payInside(_qr != null && _qr!.vpa == vpa ? _qr!.raw : null);
-          return;
-        }
-        final qrRaw = _qr!.raw;
-        final r = await store.startUpiPayment(
-          amount: _paise,
-          note: note,
-          payee: payee,
-          vpa: vpa,
-          app: app,
-          accountId: _account,
-          category: _category,
-          qrRaw: qrRaw,
-        );
-        if (!mounted) return;
-        switch (r.status) {
-          case UpiStatus.success:
-            nav.pushReplacement(DoneScreen.route(r.txn!, label: 'Paid with ${app.label}'));
-          case UpiStatus.cancelled:
-            toast(context, 'Payment cancelled. Nothing was saved.');
-          case UpiStatus.failure:
-            final manual = await _declined(app, merchant: _qr?.merchant ?? false);
-            if (!manual || !mounted) return;
-            await payInside(qrRaw);
-          case UpiStatus.submitted:
-          case UpiStatus.unknown:
-            nav.pushReplacement(WaitingScreen.route(r.payment, back: true));
-        }
+        final p = PendingPayment(_paise, note, payee, vpa, DateTime.now(), via: app.label, accountId: _account, category: _category);
+        final qr = _qr?.vpa == vpa ? _qr : null;
+        // Banks decline payments to a person when another app starts them by
+        // link, even after the PIN. GPay takes those as a QR picture, and small
+        // shops' stickers without a merchant code too. A shop's link opens
+        // filled in everywhere else.
+        final byLink = !_toPerson && !(qr?.mcc == null && Upi.canSendQr(app, p.amount));
+        nav.pushReplacement(WaitingScreen.route(
+          p,
+          fills: byLink || Upi.canSendQr(app, p.amount),
+          launch: (p, {bool inside = false}) => byLink && !inside
+              ? store.startUpiPayment(p, app: app, qrRaw: qr?.raw)
+              : store.payInsideApp(p, app: app, qrRaw: qr?.raw),
+        ));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  /// Asked when the UPI app declines. True: pay inside that app by hand.
-  Future<bool> _declined(UpiApp app, {required bool merchant}) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: K.surface,
-        title: Text('${app.label} declined it', style: display(20)),
-        content: Text(
-          merchant
-              ? 'Nothing was saved. If money left your account, it comes back on its own, usually within 30 minutes.\n\n'
-                  'You can pay inside ${app.label} instead: Karmify copies the UPI ID and opens the app. '
-                  'Karmify asks if it went through when you\'re back.'
-              : 'Nothing was saved. If money left your account, it comes back on its own, usually within 30 minutes.\n\n'
-                  'Some banks block payments to a personal UPI ID when another app starts them. '
-                  'Pay inside ${app.label} instead: Karmify copies the UPI ID and opens the app. '
-                  'Karmify asks if it went through when you\'re back.',
-          style: body(14, color: K.muted, height: 1.45),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('Not now', style: body(14, color: K.muted))),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text('Open ${app.label}', style: body(14, color: K.lime, weight: FontWeight.w600)),
-          ),
-        ],
-      ),
-    );
-    return ok ?? false;
   }
 
   @override
@@ -454,7 +392,10 @@ class _PaySheetState extends State<PaySheet> {
                 else if (receipt == null)
                   Row(children: [
                     Expanded(
-                      child: _SegButton(label: 'Pay with UPI app', on: !_recordOnly, onTap: () => setState(() => _recordOnly = false)),
+                      child: _SegButton(label: 'Pay with UPI app', on: !_recordOnly, onTap: () => setState(() {
+                        _recordOnly = false;
+                        if (_amountSet) _amount.text = _rupees(_qr!.amount!);
+                      })),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -470,7 +411,7 @@ class _PaySheetState extends State<PaySheet> {
                     child: TextField(
                       controller: _amount,
                       focusNode: _amountFocus,
-                      readOnly: _tag,
+                      readOnly: _tag || _amountSet,
                       autofocus: !_tag && !widget.scanOnOpen && (receipt == null || receipt.amount == null),
                       keyboardType: rupeeKeyboard,
                       inputFormatters: rupeeInput,
@@ -486,6 +427,8 @@ class _PaySheetState extends State<PaySheet> {
                     ),
                   ),
                 ]),
+                if (_amountSet)
+                  Center(child: Text('Set by the QR', style: body(13, color: K.muted))),
                 if (receipt != null && receipt.amount != null && !receipt.amountSure && widget.pending == null)
                   Center(
                     child: Text('Check this amount against the receipt', style: body(13, weight: FontWeight.w600, color: K.coral)),

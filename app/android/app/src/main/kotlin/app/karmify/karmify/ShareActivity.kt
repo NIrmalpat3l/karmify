@@ -30,8 +30,7 @@ class ShareActivity : Activity() {
             val saved = try { ShareInbox.put(this, image, text) } catch (e: Exception) { false }
             runOnUiThread {
                 if (saved) {
-                    startActivity(Intent(this, MainActivity::class.java).addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                    startActivity(openKarmify(this))
                 } else {
                     Toast.makeText(this, "Karmify couldn't open that", Toast.LENGTH_SHORT).show()
                 }

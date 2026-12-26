@@ -245,6 +245,12 @@ class PendingPayment {
   final SpendCategory? category;
   const PendingPayment(this.amount, this.note, this.payee, this.vpa, this.startedAt, {this.via, this.accountId, this.category});
 
+  /// The same payment, started again now. The start time is what tells two
+  /// payments apart, so it's kept to the millisecond, as it is when saved.
+  PendingPayment again() =>
+      PendingPayment(amount, note, payee, vpa, DateTime.fromMillisecondsSinceEpoch(DateTime.now().millisecondsSinceEpoch),
+          via: via, accountId: accountId, category: category);
+
   Map<String, Object?> toJson() => {
         'amount': amount,
         'note': note,

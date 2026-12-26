@@ -25,7 +25,8 @@ class UpiResult {
   final UpiStatus status;
   final String? reference;
   final String? raw;
-  const UpiResult(this.status, {this.reference, this.raw});
+  final bool notOpened; // the app is gone, or can't take the link
+  const UpiResult(this.status, {this.reference, this.raw, this.notOpened = false});
 }
 
 /// What a scanned UPI QR says.
@@ -33,7 +34,7 @@ class UpiQr {
   final String vpa;
   final String name;
   final Paise? amount;
-  final bool merchant; // the QR carries a merchant code
+  final bool merchant; // a shop's QR, not a person's
   final String? mcc; // merchant category code, e.g. "5812" for restaurants
   final String raw; // the QR exactly as scanned; merchant QRs are paid with it untouched
   const UpiQr(this.vpa, this.name, this.amount, this.merchant, {this.mcc, this.raw = ''});
@@ -68,7 +69,18 @@ UpiResult parseUpiResponse(String? raw, int? resultCode) {
   return UpiResult(status, reference: ref('approvalrefno') ?? ref('txnref') ?? ref('txnid'), raw: raw);
 }
 
+/// UPI IDs that payment companies give to shops. Their stickers often leave out
+/// the merchant code, so without this a shop would look like a person.
+final _shopId = RegExp(
+  r'^(paytmqr|paytm[-.]|q\d{6,}@ybl$|bharatpe|gpay-\d+@|vyapar\.|eazypay|ibkpos|pos\.|razorpay|cf\.|mswipe|ezetap|pinelabs)'
+  r'|\.rzp@|@okbiz\w+$|@fbpe$',
+  caseSensitive: false,
+);
+
 /// Reads a scanned UPI QR ("upi://pay?pa=...&pn=...&am=...&mc=...").
+///
+/// A signature alone doesn't make it a shop: payment apps sign people's QRs
+/// too. The ones shops make carry NPCI's orgid 000000.
 UpiQr? parseUpiQr(String raw) {
   final u = Uri.tryParse(raw.trim());
   if (u == null || u.scheme.toLowerCase() != 'upi') return null;
@@ -82,7 +94,7 @@ UpiQr? parseUpiQr(String raw) {
     pa,
     name == null || name.isEmpty ? pa : name,
     am == null ? null : parseRupees(am),
-    mc != null && mc.isNotEmpty && mc != '0000',
+    (mc != null && mc.isNotEmpty && mc != '0000') || ((q['sign'] ?? '').isNotEmpty && q['orgid'] == '000000') || _shopId.hasMatch(pa),
     mcc: mc == null || mc.isEmpty || mc == '0000' ? null : mc,
     raw: raw.trim(),
   );
@@ -97,7 +109,8 @@ class Upi {
   /// A scanned QR is passed on exactly as the shop printed it: merchant QRs
   /// carry their own code, reference and signature, and banks decline the
   /// payment when an app rebuilds or adds to them. Only a missing amount or
-  /// note is appended.
+  /// note is appended, and to a signed one nothing at all: the signature covers
+  /// every field, so the amount is typed in the app instead.
   ///
   /// A typed UPI ID gets the plain person-to-person form (pa, pn, am, cu, tn)
   /// with no transaction reference: a `tr` on a personal UPI ID makes banks
@@ -109,15 +122,22 @@ class Upi {
     if (qr != null && qr.scheme.toLowerCase() == 'upi') {
       final keys = {for (final k in qr.queryParameters.keys) k.toLowerCase(): qr.queryParameters[k]};
       if (keys['pa']?.trim().toLowerCase() == vpa.trim().toLowerCase()) {
+        // A person's signed QR without an amount is only an address: write the
+        // plain form of it below, which can carry the amount.
+        final signed = (keys['sign'] ?? '').isNotEmpty;
+        final noAmount = (parseRupees(keys['am'] ?? '') ?? 0) == 0;
+        if (signed && (!noAmount || parseUpiQr(qrRaw!)!.merchant)) return qrRaw!;
         final extra = <String, String>{
-          if ((keys['am'] ?? '').isEmpty) 'am': rupees,
+          if (noAmount) 'am': rupees,
           if ((keys['cu'] ?? '').isEmpty) 'cu': 'INR',
-          if ((keys['tn'] ?? '').isEmpty && tn.isNotEmpty && keys['sign'] == null) 'tn': tn,
+          if ((keys['tn'] ?? '').isEmpty && tn.isNotEmpty) 'tn': tn,
         };
-        if (extra.isEmpty) return qrRaw!;
-        final add = extra.entries.map((e) => '${e.key}=${Uri.encodeQueryComponent(e.value).replaceAll('+', '%20')}').join('&');
-        final base = qrRaw!.replaceAll(RegExp(r'&?\b(am|cu|tn)=(?=&|$)', caseSensitive: false), '');
-        return base.contains('?') ? (base.endsWith('?') ? '$base$add' : '$base&$add') : '$base?$add';
+        if (!signed) {
+          if (extra.isEmpty) return qrRaw!;
+          final add = extra.entries.map((e) => '${e.key}=${Uri.encodeQueryComponent(e.value).replaceAll('+', '%20')}').join('&');
+          final base = qrRaw!.replaceAll(RegExp(r'(?<=[?&])(?:(?:am|cu|tn)=|am=0+(?:\.0*)?)(?:&|$)', caseSensitive: false), '');
+          return base.endsWith('?') || base.endsWith('&') ? '$base$add' : '$base&$add';
+        }
       }
     }
     String enc(String v) => Uri.encodeQueryComponent(v).replaceAll('+', '%20');
@@ -129,6 +149,9 @@ class Upi {
       if (tn.isNotEmpty) 'tn=${enc(tn)}',
     ].join('&');
   }
+
+  /// False when the amount has to be typed in the app.
+  static bool hasAmount(String uri) => RegExp(r'[?&]am=[^&]*[1-9]', caseSensitive: false).hasMatch(uri);
 
   /// Apps known to open a payment from a QR picture sent to them.
   static const _takesQr = {'com.google.android.apps.nbu.paisa.user'};
@@ -148,8 +171,10 @@ class Upi {
 
   /// Call right before opening [app] to pay. Leaves a notification that leads
   /// back here and, if you turned it on, brings Karmify back by itself
-  /// [settle] after the UPI PIN screen closes.
-  static Future<void> remind(String title, String text, UpiApp? app, {Duration settle = const Duration(seconds: 5)}) async {
+  /// [settle] after the UPI PIN screen closes. Pass [vpa] and [amount] when
+  /// the app can't open filled in, to get buttons that copy them.
+  static Future<void> remind(String title, String text, UpiApp? app,
+      {String? vpa, Paise? amount, Duration settle = const Duration(seconds: 7)}) async {
     try {
       final notify = await _ch.invokeMethod<bool>('allowReminders') ?? false;
       await _ch.invokeMethod<void>('remind', {
@@ -158,6 +183,8 @@ class Upi {
         'notify': notify,
         'package': app?.package,
         'settleMs': settle.inMilliseconds,
+        'vpa': vpa,
+        'amount': amount == null ? null : (amount % 100 == 0 ? '${amount ~/ 100}' : (amount / 100).toStringAsFixed(2)),
       });
     } on PlatformException {
       // Only a convenience: Home still asks.
@@ -200,14 +227,16 @@ class Upi {
     }
   }
 
+  /// Looks again next time: an app may have been installed or removed.
+  static void forgetApps() => _cache = null;
+
   /// Installed UPI apps, with icons.
-  static Future<List<UpiApp>> apps({bool refresh = false}) async {
-    if (_cache != null && !refresh) return _cache!;
+  static Future<List<UpiApp>> apps() async {
+    if (_cache case final known?) return known;
     final list = await _ch.invokeListMethod<Map<dynamic, dynamic>>('apps') ?? const [];
-    _cache = [
+    return _cache = [
       for (final m in list) UpiApp(m['package'] as String, m['label'] as String, m['icon'] as Uint8List?),
     ]..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
-    return _cache!;
   }
 
   /// Opens [app] (or the system chooser when null) and waits for its reply.
@@ -216,7 +245,7 @@ class Upi {
       final r = await _ch.invokeMapMethod<String, dynamic>('pay', {'uri': uri, 'package': app?.package});
       return parseUpiResponse(r?['raw'] as String?, r?['resultCode'] as int?);
     } on PlatformException catch (e) {
-      return UpiResult(UpiStatus.failure, raw: e.code);
+      return UpiResult(UpiStatus.unknown, raw: e.code, notOpened: e.code == 'NO_APP');
     }
   }
 

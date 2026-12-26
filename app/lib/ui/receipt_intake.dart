@@ -7,6 +7,25 @@ import 'accounts_screen.dart';
 import 'pay_sheet.dart';
 import 'widgets.dart';
 
+final _utr = RegExp(r'^\d{12}$');
+
+/// Which waiting payment [r] is the receipt of. The amount has to match; who
+/// was paid decides between several, then whichever started closest to it.
+/// With a different UPI ID it's probably another payment of the same amount,
+/// unless the time fits: a receipt can show your own ID too.
+PendingPayment? waitingFor(Receipt r, List<PendingPayment> waiting, DateTime now) {
+  bool same(String? a, String? b) => a != null && b != null && a.trim().toLowerCase() == b.trim().toLowerCase();
+  final all = [for (final p in waiting) if (r.matchesAmount(p.amount) && now.difference(p.startedAt).inHours < 24) p];
+  final named = [for (final p in all) if (same(p.vpa, r.vpa) || same(p.payee, r.payee)) p];
+  final at = r.at;
+  bool fits(PendingPayment p) => r.vpa == null || (at != null && p.startedAt.difference(at).inMinutes.abs() <= 10);
+  final fit = named.isNotEmpty ? named : all.where(fits).toList();
+  if (at != null) {
+    fit.sort((a, b) => a.startedAt.difference(at).abs().compareTo(b.startedAt.difference(at).abs()));
+  }
+  return fit.firstOrNull;
+}
+
 /// Decides what to do with a receipt shared to Karmify: open it ready to
 /// split, or say why there's nothing to save.
 Future<void> handleSharedReceipt(BuildContext context, List<ReceiptLine> lines) async {
@@ -31,7 +50,8 @@ Future<void> handleSharedReceipt(BuildContext context, List<ReceiptLine> lines) 
         .where((t) =>
             t.isPayment &&
             t.via != null &&
-            t.reference == null &&
+            // Some apps' replies give their own reference, not the UPI one.
+            (r.reference == null || !_utr.hasMatch(t.reference ?? '')) &&
             r.matchesAmount(t.amount) &&
             t.at.difference(r.at!).inMinutes.abs() <= 30 &&
             (same(t.vpa, r.vpa) || same(t.counterparty, r.payee)))
@@ -44,9 +64,7 @@ Future<void> handleSharedReceipt(BuildContext context, List<ReceiptLine> lines) 
   }
 
   // The payment you started from Karmify, if this is its receipt.
-  final waiting = store.waiting
-      .where((p) => r.matchesAmount(p.amount) && DateTime.now().difference(p.startedAt).inHours < 24)
-      .firstOrNull;
+  final waiting = waitingFor(r, store.waiting, DateTime.now());
   final what = r.amount == null ? 'This payment' : 'This ${inr(waiting?.amount ?? r.amount!)} payment';
   switch (r.status) {
     case ReceiptStatus.failed:

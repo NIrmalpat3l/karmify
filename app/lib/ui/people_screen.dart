@@ -306,10 +306,12 @@ Future<void> _pay(BuildContext context, Person p, Paise amount) async {
   final app = await Upi.personApp() ??
       (context.mounted ? await UpiPicker.show(context, amount: amount, payee: p.name, lastUsed: store.lastUpiApp, toPerson: true) : null);
   if (app == null) return;
-  await Clipboard.setData(ClipboardData(text: p.vpa!));
-  await Upi.remind('Paid ${inr(amount)} to ${p.name}?', 'Tap to settle up in Karmify', app);
-  final filled = Upi.canSendQr(app, amount) &&
+  final fills = Upi.canSendQr(app, amount);
+  await Upi.remind('Paid ${inr(amount)} to ${p.name}?', 'Tap to settle up in Karmify', app,
+      vpa: fills ? null : p.vpa, amount: fills ? null : amount);
+  final filled = fills &&
       await Upi.sendQr(app, Upi.payUri(vpa: p.vpa!, name: p.name, amount: amount, note: 'Settling up'));
+  if (!filled) await Clipboard.setData(ClipboardData(text: p.vpa!));
   final opened = filled || await Upi.open(app);
   if (!context.mounted) return;
   toast(

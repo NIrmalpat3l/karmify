@@ -1,7 +1,6 @@
 package app.karmify.karmify
 
 import android.Manifest
-import android.app.NotificationManager
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -68,7 +67,8 @@ class MainActivity : FlutterActivity() {
                         return@setMethodCallHandler
                     }
                     pendingPayment?.success(mapOf("status" to "unknown", "raw" to "replaced"))
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri))
+                    // Some QRs say UPI:// in capitals, which Android wouldn't match.
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri).normalizeScheme())
                     if (pkg != null) intent.setPackage(pkg)
                     try {
                         pendingPayment = result
@@ -81,15 +81,17 @@ class MainActivity : FlutterActivity() {
                 }
                 "allowReminders" -> askToNotify(result)
                 "remind" -> {
-                    val title = call.argument<String>("title") ?: ""
-                    val text = call.argument<String>("text") ?: ""
+                    val note = PayNote(call.argument<String>("title") ?: "", call.argument<String>("text") ?: "",
+                        call.argument<String>("vpa"), call.argument<String>("amount"))
                     val pkg = call.argument<String>("package")
+                    val notify = call.argument<Boolean>("notify") == true
                     if (pkg != null && ReturnWatch.canSeeScreens(this)) {
-                        val settle = call.argument<Number>("settleMs")?.toLong() ?: 5000L
-                        try { ReturnWatch.start(this, pkg, title, text, settle) } catch (e: Exception) { Reminder.show(this, title, text) }
-                    } else if (call.argument<Boolean>("notify") == true) {
-                        Reminder.show(this, title, text)
+                        val settle = call.argument<Number>("settleMs")?.toLong() ?: 7000L
+                        try { ReturnWatch.start(this, pkg, note, settle) } catch (e: Exception) { Reminder.show(this, note) }
+                    } else if (notify) {
+                        Reminder.show(this, note)
                     }
+                    if (notify) Reminder.popUpDetails(this, note)
                     result.success(null)
                 }
                 "returnAccess" -> result.success(mapOf(
@@ -210,7 +212,7 @@ class MainActivity : FlutterActivity() {
         super.onResume()
         // You're back.
         ReturnWatch.stop(this)
-        getSystemService(NotificationManager::class.java).cancel(Reminder.ID)
+        Reminder.clear(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -285,7 +287,9 @@ class MainActivity : FlutterActivity() {
         val shared = FileProvider.getUriForFile(this, "$packageName.files", file)
         send.putExtra(Intent.EXTRA_STREAM, shared)
         send.clipData = ClipData.newRawUri("", shared) // carries the read permission
-        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // Google Pay passes through an empty screen before its own opens. Without
+        // this, that one animates too and the switch looks jumpy.
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         startActivity(send)
         return true
     }
