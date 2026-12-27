@@ -21,9 +21,12 @@ your browser or file manager when Android asks. If Google Play Protect shows a
 warning, tap **Install anyway**. It warns because the app isn't from the Play
 Store, not because anything was found. Karmify never asks for SMS, contacts or
 access to other apps' notifications. It asks for the camera to scan QRs, and to
-show its own reminder after you pay.
+show its own reminder after you pay. Two more permissions are optional: **Usage
+access** and **Appear on top** let Karmify come back by itself after you pay and
+save the payment without a tap. They show it which app is open, never what's on
+the screen.
 
-> Version 0.5.0. It's signed with a development key: updates install over it,
+> Version 0.7.0. It's signed with a development key: updates install over it,
 > but a future Play Store version would need a fresh install. See
 > [CHANGELOG.md](CHANGELOG.md) for what changed.
 
@@ -48,17 +51,23 @@ Prefer typing? Write the names after `###` in the description:
 | `shampoo` | no `###`: just yours |
 
 **3. Pay.**
-- **A person:** Google Pay opens with the name and amount filled in. Confirm
-  with your PIN, tap Karmify's notification to come back, and say it went
-  through. Above ₹2,000, Karmify copies the UPI ID for you to paste.
-- **A shop QR:** pick any UPI app on your phone. The split is saved when the
-  app reports success. Some banks refuse this for small shops; Karmify then
-  helps you pay inside the app instead.
+- **A shop QR:** pick any UPI app on your phone and it opens filled in. If a
+  shop's sticker doesn't say it's a shop, tap **Is this a shop?** once. Some
+  banks refuse this for small shops; Karmify then helps you pay inside the app.
+- **A person:** Google Pay opens with the name and amount filled in. In other
+  apps, or above ₹2,000, Karmify gives you the UPI ID and amount to copy.
+- **Another app's checkout:** when a shopping or food app lets you pick a UPI
+  app, choose **Karmify: split, then pay**, and then the app to pay with. The
+  shop gets that app's own answer.
+
+You don't have to mark payments as paid. Karmify saves them when the UPI app
+reports success, or when your phone saw you enter your UPI PIN. It can't see the
+bank's answer, so if the payment failed after the PIN, tap **It failed**.
+Payments without a PIN, such as fingerprint or UPI Lite, are asked about.
 
 **4. Paid somewhere else?** On the UPI app's receipt, tap **Share** and pick
 **Karmify**: the amount, name, date and bank are filled in. For cash, choose
-**Already paid** on the payment screen. If a UPI app doesn't say
-clearly whether a payment went through, Karmify asks you on Home.
+**Already paid** on the payment screen.
 
 **5. Settle up.** The People tab lists what everyone owes. Tap someone to
 see every payment you shared, remind them on WhatsApp, pay what you owe, or

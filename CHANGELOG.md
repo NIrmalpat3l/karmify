@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.7.0: Karmify at checkout, and payments that save themselves
+
+- **Karmify in other apps' UPI list.** When another app asks for a UPI payment
+  and lets you pick any app, choose **Karmify: split, then pay**. Say what it's
+  for and who's in, then pick the UPI app to pay with. The other app gets that
+  UPI app's own answer, exactly as if you had picked it directly. Some
+  checkouts only list a fixed set of apps; look under "Other UPI apps" there.
+- **Payments save themselves.** If the UPI app reports how it went, that
+  decides. If it says nothing, as most do, Karmify saves the payment when the
+  phone saw you enter your UPI PIN, and marks it **Not confirmed** until you've
+  looked at it. Tap **It failed** if the bank said no. This needs Usage access,
+  the same permission that lets Karmify come back by itself.
+- **It still asks when it can't know:** payments approved with a fingerprint or
+  from UPI Lite show no PIN screen, and some apps answer "submitted".
+- **More shop QRs open filled in in every UPI app.** Many shops' stickers don't
+  say they belong to a shop, so Karmify treated them as people. It now knows
+  more of them, and for the rest you can tap **Is this a shop?** once. If the
+  bank declines it, Karmify offers to pay inside the app instead.
+- A receipt you share now completes a payment that was already saved, or offers
+  to remove it if the receipt says it failed.
+- Fixed: typing `###` in the description made it disappear at once.
+- Karmify now opens on a dark screen instead of a white flash.
+
+## 0.6.0: Comes back by itself
+
+- **Karmify waits behind the UPI app** and asks "Did it go through?" when
+  you're back. One tap saves the split, and if it failed you can try again.
+- **Comes back on its own** a few seconds after you enter your PIN, in every
+  UPI app. Turn on two permissions once: Usage access (which app is open, never
+  what's on the screen) and Appear on top. Both are optional.
+- **Pay people with any app.** GPay is still the one that opens filled in. For
+  the others, a small window lets you copy the UPI ID and the amount.
+- Softer transitions when leaving and coming back.
+
 ## 0.5.0: Karmify's own scanner
 
 - **A new scanner screen** in Karmify's look, with a light for dark places and
