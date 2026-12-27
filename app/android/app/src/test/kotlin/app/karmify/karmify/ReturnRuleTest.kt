@@ -68,4 +68,56 @@ class ReturnRuleTest {
         val other = listOf(close(0, me), open(10, pay), close(20, pay), open(30, "other.upi", pin), close(5000, "other.upi", pin), open(5010, pay))
         assertEquals(Step.WAIT, rule.step(other, 20_000))
     }
+
+    private fun entered(events: List<ScreenEvent>, now: Long = 60_000) = pinEntered(events, pay, me, now)
+
+    @Test fun knowsWhenThePinWasEntered() {
+        assertEquals(true, entered(paid))
+        assertEquals(true, entered(paid + listOf(close(13_000, pay), open(13_010, me))))
+    }
+
+    @Test fun noPinMeansNotKnown() {
+        assertEquals(false, entered(paid.take(4)))
+        assertEquals(false, entered(paid.take(6))) // still on the PIN screen
+        assertEquals(false, entered(emptyList()))
+    }
+
+    @Test fun backingOutOfThePinIsNotAPayment() {
+        val quick = paid.take(6) + listOf(close(4_600, pay, pin), open(4_610, pay))
+        assertEquals(false, entered(quick))
+        val leftAtOnce = paid.take(7) + listOf(open(7_200, me))
+        assertEquals(false, entered(leftAtOnce))
+    }
+
+    @Test fun anInterruptedPinIsNotAPayment() {
+        for (app in listOf("com.launcher", "com.incallui")) {
+            // Home or a call covers the PIN, and you go to Karmify from there.
+            val left = paid.take(7) + listOf(open(7_050, app), close(15_000, app), open(15_010, me))
+            assertEquals(false, entered(left))
+            // The UPI app later opens on its own home screen.
+            assertEquals(false, entered(paid.take(7) + listOf(open(7_050, app), close(15_000, app), open(15_010, pay))))
+            // Back to the same PIN screen, and this time it's typed.
+            val typed = paid.take(7) + listOf(open(7_050, app), close(15_000, app),
+                open(15_010, pay, pin), close(19_000, pay, pin), open(19_010, pay))
+            assertEquals(true, entered(typed))
+        }
+        assertEquals(false, entered(paid.take(7))) // the phone was locked
+    }
+
+    @Test fun aSecondPinHasToFinishToo() {
+        val again = paid + listOf(close(9000, pay), open(9010, pay, pin))
+        assertEquals(false, entered(again))
+        assertEquals(true, entered(again + listOf(close(20_000, pay, pin), open(20_010, pay))))
+    }
+
+    @Test fun aLaterPaymentInTheSameAppIsNotThisOne() {
+        val other = paid.take(4) + listOf(close(5000, pay), open(5010, me), close(6000, me),
+            open(6010, pay), open(9000, pay, pin), close(12_000, pay, pin), open(12_010, pay))
+        assertEquals(false, entered(other))
+    }
+
+    @Test fun anotherAppsPinDoesNotCount() {
+        val other = listOf(close(0, me), open(10, pay), close(3000, pay), open(4000, "other", pin), close(8000, "other", pin))
+        assertEquals(false, entered(other))
+    }
 }

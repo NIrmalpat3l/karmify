@@ -27,6 +27,9 @@ class UpiResult {
   final String? raw;
   final bool notOpened; // the app is gone, or can't take the link
   const UpiResult(this.status, {this.reference, this.raw, this.notOpened = false});
+
+  /// It said something, even if that isn't a clear yes or no.
+  bool get answered => (raw ?? '').trim().isNotEmpty;
 }
 
 /// What a scanned UPI QR says.
@@ -48,22 +51,34 @@ UpiResult parseUpiResponse(String? raw, int? resultCode) {
   if (raw == null || raw.trim().isEmpty) {
     return UpiResult(UpiStatus.unknown, raw: raw);
   }
+  String text(String v) {
+    try {
+      return Uri.decodeQueryComponent(v);
+    } catch (_) {
+      return v; // a stray % or another script; the status is still readable
+    }
+  }
+
   final kv = <String, String>{};
   for (final part in raw.split('&')) {
     final i = part.indexOf('=');
     if (i <= 0) continue;
-    kv[part.substring(0, i).trim().toLowerCase()] = Uri.decodeQueryComponent(part.substring(i + 1).trim());
+    kv[part.substring(0, i).trim().toLowerCase()] = text(part.substring(i + 1).trim());
   }
   final s = (kv['status'] ?? '').toUpperCase();
+  // Some apps say SUCCESS next to an error code, for example after a wrong PIN.
+  final code = kv['responsecode'] ?? '';
+  final ok = code.isEmpty || const {'0', '00', 'null', 'undefined'}.contains(code.toLowerCase());
   final status = switch (s) {
-    'SUCCESS' || 'SUCCESSFUL' => UpiStatus.success,
+    'SUCCESS' || 'SUCCESSFUL' => ok ? UpiStatus.success : UpiStatus.unknown,
     'SUBMITTED' || 'PENDING' => UpiStatus.submitted,
     'FAILURE' || 'FAILED' => UpiStatus.failure,
-    _ => resultCode == 0 ? UpiStatus.cancelled : UpiStatus.unknown,
+    // Without a word for it, Android's own "cancelled" says nothing.
+    _ => (s.isEmpty ? raw : s).toUpperCase().contains('CANCEL') ? UpiStatus.cancelled : UpiStatus.unknown,
   };
   String? ref(String k) {
     final v = kv[k];
-    return v == null || v.isEmpty || v.toLowerCase() == 'null' || v.toLowerCase() == 'na' ? null : v;
+    return v == null || v.isEmpty || const {'null', 'na', 'undefined'}.contains(v.toLowerCase()) ? null : v;
   }
 
   return UpiResult(status, reference: ref('approvalrefno') ?? ref('txnref') ?? ref('txnid'), raw: raw);
@@ -72,8 +87,9 @@ UpiResult parseUpiResponse(String? raw, int? resultCode) {
 /// UPI IDs that payment companies give to shops. Their stickers often leave out
 /// the merchant code, so without this a shop would look like a person.
 final _shopId = RegExp(
-  r'^(paytmqr|paytm[-.]|q\d{6,}@ybl$|bharatpe|gpay-\d+@|vyapar\.|eazypay|ibkpos|pos\.|razorpay|cf\.|mswipe|ezetap|pinelabs)'
-  r'|\.rzp@|@okbiz\w+$|@fbpe$',
+  r'^(paytmqr|paytm[-.]|e?q[r]?\d{6,}@|bharatpe|gpay-\d+@|vyapar\.|eazypay|ibkpos|pos\.|razorpay|rzr\.|cf\.|cashfree|mswipe|ezetap|pinelabs'
+  r'|payswiff|mab\.?\d{6,}@|ombk\.|yespay\.|fcbiz|bajajpay\.\d|autope-\d)'
+  r'|\.(rzp|razorpay|payu|eazypay)@|@okbiz\w+$|@fbpe$',
   caseSensitive: false,
 );
 
@@ -98,6 +114,19 @@ UpiQr? parseUpiQr(String raw) {
     mcc: mc == null || mc.isEmpty || mc == '0000' ? null : mc,
     raw: raw.trim(),
   );
+}
+
+/// Another app's checkout asking to be paid, with Karmify picked as the UPI app.
+class PayRequest {
+  final String link; // passed on to the UPI app exactly as it came
+  final String? from; // the asking app's name, when Android tells
+  final bool restored; // Android closed this window after you went to pay
+  const PayRequest(this.link, this.from, {this.restored = false});
+
+  /// From the arguments PayRequestActivity starts main() with.
+  static PayRequest? fromArgs(List<String> args) => args.length == 4 && args.first == 'pay-request'
+      ? PayRequest(args[1], args[2].isEmpty ? null : args[2], restored: args[3] == 'restored')
+      : null;
 }
 
 class Upi {
@@ -188,6 +217,38 @@ class Upi {
       });
     } on PlatformException {
       // Only a convenience: Home still asks.
+    }
+  }
+
+  /// Whether the phone's screen history shows your UPI PIN being entered in
+  /// [package] for a payment handed over at [since]. False without "Usage
+  /// access". A PIN doesn't prove the bank accepted the payment.
+  static Future<bool> pinEntered(String package, DateTime since) async {
+    try {
+      return await _ch.invokeMethod<bool>('pinEntered', {'package': package, 'since': since.millisecondsSinceEpoch}) ?? false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// Answers to payments that arrived after Android had closed Karmify, with
+  /// the link each was opened with. Each is given once.
+  static Future<List<(String, UpiResult)>> lateReplies() async {
+    try {
+      final all = await _ch.invokeListMethod<Map<dynamic, dynamic>>('lateReplies') ?? const [];
+      return [for (final m in all) (m['link'] as String, parseUpiResponse(m['raw'] as String?, m['resultCode'] as int?))];
+    } on PlatformException {
+      return const [];
+    }
+  }
+
+  /// Closes the checkout window and gives the app that opened it the UPI app's
+  /// answer. [say] shows for a moment over that app.
+  static Future<void> finishRequest({String? say}) async {
+    try {
+      await _ch.invokeMethod<void>('finishRequest', {'say': say});
+    } on PlatformException {
+      // Already closing.
     }
   }
 

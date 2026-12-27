@@ -60,8 +60,9 @@ class _ReturnSetupScreenState extends State<ReturnSetupScreen> with WidgetsBindi
             Text(ready ? 'Karmify comes back by itself' : 'Come back automatically', style: display(30)),
             const SizedBox(height: 10),
             Text(
-              'A few seconds after you enter your UPI PIN, Karmify returns to the front and asks if the payment went through. '
-              'It works with every UPI app.',
+              'A few seconds after you enter your UPI PIN, Karmify returns to the front with the payment saved. '
+              'It works with every UPI app. If the bank said no, tap It failed. '
+              'Payments you approve with a fingerprint have no PIN screen, so Karmify asks you about those.',
               style: body(14, color: K.muted, height: 1.5),
             ),
             const SizedBox(height: 22),
@@ -80,7 +81,7 @@ class _ReturnSetupScreenState extends State<ReturnSetupScreen> with WidgetsBindi
             ),
             const SizedBox(height: 22),
             Text(
-              'Karmify checks only while a payment you started is open, for three minutes at most. Nothing it sees is saved or sent. '
+              'Karmify only looks at the five minutes after a payment you started. The screens it sees are never saved or sent. '
               'You can turn either one off in your phone\'s Settings at any time.',
               style: body(13, color: K.muted, height: 1.5),
             ),

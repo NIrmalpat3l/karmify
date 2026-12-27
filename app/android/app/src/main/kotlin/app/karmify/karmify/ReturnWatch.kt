@@ -48,6 +48,26 @@ fun openKarmify(ctx: Context): Intent = Intent(Intent.ACTION_MAIN).addCategory(I
     .setClass(ctx, MainActivity::class.java)
     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
+private const val RESUMED = 1 // UsageEvents.Event.ACTIVITY_RESUMED
+private const val PAUSED = 2
+
+/** Which screens opened and closed. Empty without "Usage access". */
+fun screenEvents(ctx: Context, from: Long, to: Long): List<ScreenEvent> {
+    val out = ArrayList<ScreenEvent>()
+    val all = try {
+        ctx.getSystemService(UsageStatsManager::class.java).queryEvents(from, to)
+    } catch (e: Exception) { null } ?: return out
+    val e = UsageEvents.Event()
+    while (all.hasNextEvent()) {
+        all.getNextEvent(e)
+        // "Stopped" is left out: it can arrive seconds late and look like a
+        // second PIN screen closing.
+        if (e.eventType != RESUMED && e.eventType != PAUSED) continue
+        out.add(ScreenEvent(e.timeStamp, e.packageName ?: "", e.className ?: "", e.eventType == RESUMED))
+    }
+    return out
+}
+
 /** The notifications that lead back to Karmify while you're in a payment app. */
 object Reminder {
     /** Quiet, stays in the shade. */
@@ -182,7 +202,7 @@ class ReturnWatch : Service() {
         override fun run() {
             val now = System.currentTimeMillis()
             // Read from the start every time: events can arrive late.
-            val step = rule.step(events(since, now + 1000), now)
+            val step = rule.step(screenEvents(this@ReturnWatch, since, now + 1000), now)
             when {
                 step == ReturnRule.Step.ALREADY_BACK -> { finish(keep = false); return }
                 stay -> { finish(keep = true); return }
@@ -230,22 +250,6 @@ class ReturnWatch : Service() {
         }
     }
 
-    private fun events(from: Long, to: Long): List<ScreenEvent> {
-        val out = ArrayList<ScreenEvent>()
-        val all = try {
-            getSystemService(UsageStatsManager::class.java).queryEvents(from, to)
-        } catch (e: Exception) { null } ?: return out
-        val e = UsageEvents.Event()
-        while (all.hasNextEvent()) {
-            all.getNextEvent(e)
-            // "Stopped" is left out: it can arrive seconds late and look like a
-            // second PIN screen closing.
-            if (e.eventType != RESUMED && e.eventType != PAUSED) continue
-            out.add(ScreenEvent(e.timeStamp, e.packageName ?: "", e.className ?: "", e.eventType == RESUMED))
-        }
-        return out
-    }
-
     private fun finish(keep: Boolean) {
         ServiceCompat.stopForeground(this,
             if (keep) ServiceCompat.STOP_FOREGROUND_DETACH else ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -266,8 +270,6 @@ class ReturnWatch : Service() {
         private const val TAG = "Karmify"
         private const val EVERY_MS = 500L
         private const val LIMIT_MS = 170_000L
-        private const val RESUMED = 1 // UsageEvents.Event.ACTIVITY_RESUMED
-        private const val PAUSED = 2
         private const val PAY_APP = "app"
         private const val NOTE = "note"
         private const val SETTLE = "settle"

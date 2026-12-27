@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import '../core/money.dart';
 import '../core/note_parser.dart';
 import '../data/models.dart';
+import '../data/store.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Shown after a split is saved: who now owes you what.
+/// Shown after a split is saved: who now owes you what. If it was saved from
+/// your UPI PIN alone, this is also where you can say it failed.
 class DoneScreen extends StatefulWidget {
   const DoneScreen({super.key, required this.txn, required this.label});
   final Txn txn;
@@ -25,9 +27,13 @@ class DoneScreen extends StatefulWidget {
 class _DoneScreenState extends State<DoneScreen> with SingleTickerProviderStateMixin {
   late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
 
+  late Store _store;
+  bool _failed = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _store = StoreScope.read(context);
     if (reduceMotion(context)) {
       _c.value = 1;
     } else if (_c.value == 0) {
@@ -37,8 +43,19 @@ class _DoneScreenState extends State<DoneScreen> with SingleTickerProviderStateM
 
   @override
   void dispose() {
+    // You saw it and left it as it is.
+    if (widget.txn.unsure && !_failed) _store.seen(widget.txn);
     _c.dispose();
     super.dispose();
+  }
+
+  Future<void> _itFailed() async {
+    if (_failed) return;
+    setState(() => _failed = true);
+    toast(context, 'Removed. No one owes you for it.');
+    final nav = Navigator.of(context);
+    await _store.deleteTxn(widget.txn);
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) nav.pop();
   }
 
   @override
@@ -56,38 +73,51 @@ class _DoneScreenState extends State<DoneScreen> with SingleTickerProviderStateM
     final pop = CurvedAnimation(parent: _c, curve: const Interval(0, .55, curve: Cubic(.3, 1.6, .5, 1)));
     final draw = CurvedAnimation(parent: _c, curve: const Interval(.3, .85, curve: Curves.easeOutCubic));
 
+    // Not a success the app reported: say so, and don't celebrate it.
+    final sure = !t.byPin;
     return Scaffold(
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 72, 24, 16),
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
           child: Column(children: [
-            AnimatedBuilder(
-              animation: _c,
-              builder: (_, __) => Transform.scale(
-                scale: 0.4 + 0.6 * pop.value,
-                child: Opacity(
-                  opacity: pop.value.clamp(0, 1),
-                  child: Container(
-                    width: 96,
-                    height: 96,
-                    decoration: BoxDecoration(
-                      color: K.lime,
-                      shape: BoxShape.circle,
-                      boxShadow: const [BoxShadow(color: Color(0xFF1F2A0B), spreadRadius: 12)],
+            Expanded(
+              child: ListView(padding: const EdgeInsets.only(top: 72, bottom: 16), children: [
+                Center(
+                  child: AnimatedBuilder(
+                    animation: _c,
+                    builder: (_, __) => Transform.scale(
+                      scale: 0.4 + 0.6 * pop.value,
+                      child: Opacity(
+                        opacity: pop.value.clamp(0, 1),
+                        child: Container(
+                          width: 96,
+                          height: 96,
+                          decoration: BoxDecoration(
+                            color: sure ? K.lime : K.surface,
+                            shape: BoxShape.circle,
+                            border: sure ? null : Border.all(color: K.lime, width: 3),
+                            boxShadow: sure ? const [BoxShadow(color: Color(0xFF1F2A0B), spreadRadius: 12)] : null,
+                          ),
+                          child: CustomPaint(size: const Size.square(96), painter: _CheckPainter(draw.value, sure ? K.bg : K.lime)),
+                        ),
+                      ),
                     ),
-                    child: CustomPaint(painter: _CheckPainter(draw.value)),
                   ),
                 ),
-              ),
-            ),
-            const SizedBox(height: 28),
-            Rise(delay: stagger(4), child: Text(widget.label, style: body(14, color: K.muted))),
-            Rise(delay: stagger(5), child: Text(inr(t.amount), style: display(52))),
-            const SizedBox(height: 4),
-            Rise(delay: stagger(6), child: Text(parsed.description, textAlign: TextAlign.center, style: body(15, weight: FontWeight.w600))),
-            const SizedBox(height: 28),
-            Expanded(
-              child: ListView(children: [
+                const SizedBox(height: 28),
+                Rise(delay: stagger(4), child: Text(sure ? widget.label : 'Saved, not confirmed', textAlign: TextAlign.center, style: body(14, color: K.muted))),
+                Rise(delay: stagger(5), child: Text(inr(t.amount), textAlign: TextAlign.center, style: display(52))),
+                const SizedBox(height: 4),
+                Rise(delay: stagger(6), child: Text(paymentTitle(t).about ?? 'to ${t.party}', textAlign: TextAlign.center, style: body(15, weight: FontWeight.w600))),
+                if (!sure) ...[
+                  const SizedBox(height: 12),
+                  Rise(
+                    delay: stagger(7),
+                    child: Text('You entered your UPI PIN, but ${t.via ?? 'the app'} didn\'t tell Karmify how it went. If it failed, say so here.',
+                        textAlign: TextAlign.center, style: body(13, color: K.muted, height: 1.45)),
+                  ),
+                ],
+                const SizedBox(height: 28),
                 for (final (i, s) in owing.indexed)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
@@ -115,7 +145,11 @@ class _DoneScreenState extends State<DoneScreen> with SingleTickerProviderStateM
                   ),
               ]),
             ),
-            Pill('Done', onTap: () => Navigator.pop(context), style: PillStyle.ghost, height: 58, expand: true),
+            if (t.unsure) ...[
+              Pill('It failed', onTap: _itFailed, style: PillStyle.ghost, height: 58, expand: true),
+              const SizedBox(height: 10),
+            ],
+            Pill('Done', onTap: () => Navigator.pop(context), style: t.unsure ? PillStyle.lime : PillStyle.ghost, height: 58, expand: true),
           ]),
         ),
       ),
@@ -124,8 +158,9 @@ class _DoneScreenState extends State<DoneScreen> with SingleTickerProviderStateM
 }
 
 class _CheckPainter extends CustomPainter {
-  _CheckPainter(this.t);
+  _CheckPainter(this.t, this.color);
   final double t;
+  final Color color;
   @override
   void paint(Canvas canvas, Size size) {
     if (t <= 0) return;
@@ -138,7 +173,7 @@ class _CheckPainter extends CustomPainter {
     canvas.drawPath(
       metric.extractPath(0, metric.length * t),
       Paint()
-        ..color = K.bg
+        ..color = color
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2.6 * s * 0.75
         ..strokeCap = StrokeCap.round

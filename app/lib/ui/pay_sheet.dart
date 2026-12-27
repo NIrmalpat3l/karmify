@@ -10,6 +10,7 @@ import '../platform/upi.dart';
 import 'accounts_screen.dart';
 import 'category_ui.dart';
 import 'done_screen.dart';
+import 'pay_request_screen.dart';
 import 'scan_screen.dart';
 import 'theme.dart';
 import 'upi_picker.dart';
@@ -22,18 +23,23 @@ enum SheetMode { pay, tag }
 /// has no note yet.
 class PaySheet extends StatefulWidget {
   const PaySheet.pay({super.key, this.scanOnOpen = false, this.alreadyPaid = false})
-      : txn = null, mode = SheetMode.pay, receipt = null, pending = null;
+      : txn = null, mode = SheetMode.pay, receipt = null, pending = null, request = null;
   const PaySheet.tag(Txn this.txn, {super.key})
-      : mode = SheetMode.tag, scanOnOpen = false, alreadyPaid = false, receipt = null, pending = null;
+      : mode = SheetMode.tag, scanOnOpen = false, alreadyPaid = false, receipt = null, pending = null, request = null;
 
   /// A payment read from a shared receipt. [pending] is the payment started
   /// from Karmify that it belongs to, whose note and people are kept.
   const PaySheet.receipt(Receipt this.receipt, {super.key, this.pending})
-      : mode = SheetMode.pay, txn = null, scanOnOpen = false, alreadyPaid = true;
+      : mode = SheetMode.pay, txn = null, scanOnOpen = false, alreadyPaid = true, request = null;
+
+  /// A payment another app's checkout asks for.
+  const PaySheet.request(PayRequest this.request, {super.key})
+      : mode = SheetMode.pay, txn = null, scanOnOpen = false, alreadyPaid = false, receipt = null, pending = null;
   final SheetMode mode;
   final Txn? txn;
   final Receipt? receipt;
   final PendingPayment? pending;
+  final PayRequest? request;
 
   /// Start on "Already paid".
   final bool alreadyPaid;
@@ -88,12 +94,15 @@ class _PaySheetState extends State<PaySheet> {
   bool _hasPersonApp = false;
   int? _accountId;
   bool _accountSet = false;
-  UpiQr? _qr; // vendor read from a scanned QR
+  UpiQr? _qr; // vendor read from a scanned QR, or the app that asks to be paid
 
   bool get _tag => widget.mode == SheetMode.tag;
 
   /// Paying a person now, rather than a shop or something already paid.
-  bool get _toPerson => !_tag && !_recordOnly && !(_qr != null && _qr!.merchant && _qr!.vpa == _vpa.text.trim());
+  bool get _toPerson => !_tag && !_recordOnly && widget.request == null && !(_qr != null && _shop && _qr!.vpa == _vpa.text.trim());
+
+  /// Some shops' QRs look just like a person's, so you can say which it is.
+  bool get _shop => _qr!.merchant || StoreScope.read(context).isShop(_qr!.vpa);
 
   /// The QR names its own amount, and the payment app will ask for exactly that.
   bool get _amountSet => !_tag && !_recordOnly && (_qr?.amount ?? 0) > 0 && _qr!.vpa == _vpa.text.trim();
@@ -116,13 +125,17 @@ class _PaySheetState extends State<PaySheet> {
   @override
   void initState() {
     super.initState();
+    if (widget.request case final r?) _useQr(parseUpiQr(r.link)!);
+    _noteFocus.addListener(() {
+      if (!_noteFocus.hasFocus) _readNames();
+    });
     for (final c in [_amount, _vpa, _payee]) {
       c.addListener(() => setState(() {}));
     }
     for (final c in _fixed.values) {
       c.addListener(() => setState(() {}));
     }
-    _desc.addListener(_onDesc);
+    _desc.addListener(() => setState(() {}));
     if (!_tag) {
       Upi.personApp().then((a) {
         if (mounted && a != null) setState(() => _hasPersonApp = true);
@@ -147,16 +160,20 @@ class _PaySheetState extends State<PaySheet> {
       toast(context, 'That isn\'t a UPI payment QR');
       return;
     }
-    setState(() {
-      _qr = qr;
-      _recordOnly = false;
-      _vpa.text = qr.vpa;
-      _payee.text = qr.name;
-      if (qr.amount != null && qr.amount! > 0) _amount.text = _rupees(qr.amount!);
-    });
+    setState(() => _useQr(qr));
     HapticFeedback.mediumImpact();
     (_paise > 0 ? _noteFocus : _amountFocus).requestFocus();
   }
+
+  void _useQr(UpiQr qr) {
+    _qr = qr;
+    _recordOnly = false;
+    _vpa.text = qr.vpa;
+    _payee.text = qr.name;
+    if (qr.amount != null && qr.amount! > 0) _amount.text = _rupees(qr.amount!);
+  }
+
+  void _close() => widget.request == null ? Navigator.pop(context) : Upi.finishRequest();
 
   @override
   void didChangeDependencies() {
@@ -179,19 +196,21 @@ class _PaySheetState extends State<PaySheet> {
   }
 
   /// The note as it will be stored: "dinner ### me rahul:200 amit".
-  String get _note => noteFromDraft(_desc.text, _with, {
+  String get _note => _desc.text.contains('###') ? _desc.text : noteFromDraft(_desc.text, _with, {
         if (_custom)
           for (final k in _with)
             if (parseRupees(_fixed[k]?.text ?? '') case final p? when p > 0) k: p,
       });
 
   /// Old habit still works: typing "### me rahul" in the description picks
-  /// those people.
-  void _onDesc() {
+  /// those people. Read once you leave the field, so names can be typed out.
+  void _readNames() {
     final text = _desc.text;
-    if (text.contains('###')) {
+    if (text.contains('###') && mounted) {
       final d = draftFromNote(text);
       _desc.value = TextEditingValue(text: d.description, selection: TextSelection.collapsed(offset: d.description.length));
+      // "### rahul" without "me" means you weren't part of it.
+      if (d.people.isNotEmpty && _with.length == 1 && _with.first == meKey) _with.clear();
       for (final k in d.people) {
         if (!_with.contains(k)) _with.add(k);
       }
@@ -254,7 +273,7 @@ class _PaySheetState extends State<PaySheet> {
 
   String? get _problem {
     if (_paise <= 0) return 'Enter an amount';
-    if (!_tag && !_recordOnly) {
+    if (!_tag && !_recordOnly && _qr?.vpa != _vpa.text.trim()) {
       final v = _vpa.text.trim();
       if (!RegExp(r'^[\w.\-]{2,}@[a-zA-Z][\w]{1,}$').hasMatch(v)) return 'Enter a UPI ID like name@okaxis';
     }
@@ -268,6 +287,7 @@ class _PaySheetState extends State<PaySheet> {
       toast(context, problem);
       return;
     }
+    _readNames();
     setState(() => _busy = true);
     final store = StoreScope.read(context);
     final nav = Navigator.of(context);
@@ -275,22 +295,22 @@ class _PaySheetState extends State<PaySheet> {
     try {
       if (_tag) {
         final t = await store.tag(widget.txn!.withAccount(_account), note, category: _category);
-        nav.pushReplacement(DoneScreen.route(t, label: 'Split saved'));
+        await store.seen(t);
+        nav.pushReplacement(DoneScreen.route(t.unsure ? t.seen() : t, label: 'Split saved'));
       } else if (_recordOnly) {
-        final t = await store.recordManual(
-          amount: _paise,
-          note: note,
-          payee: _payee.text.trim().isEmpty ? null : _payee.text.trim(),
-          vpa: _vpa.text.trim().isEmpty ? null : _vpa.text.trim(),
-          accountId: _account,
-          category: _category,
-          at: widget.receipt?.at,
-          via: widget.receipt == null ? null : (widget.pending?.via ?? 'UPI'),
-          reference: widget.receipt?.reference,
-          source: widget.receipt == null ? 'manual' : 'receipt',
-        );
-        if (widget.pending case final p?) await store.dropPending(p);
-        nav.pushReplacement(DoneScreen.route(t, label: widget.receipt == null ? 'Recorded' : 'Split saved'));
+        final payee = _payee.text.trim().isEmpty ? null : _payee.text.trim();
+        final vpa = _vpa.text.trim().isEmpty ? null : _vpa.text.trim();
+        final receipt = widget.receipt;
+        final t = receipt == null
+            ? await store.recordManual(amount: _paise, note: note, payee: payee, vpa: vpa, accountId: _account, category: _category)
+            : await store.saveReceipt(
+                Txn(at: receipt.at ?? DateTime.now(), amount: _paise, isDebit: true, source: 'receipt', counterparty: payee,
+                    vpa: vpa, via: widget.pending?.via ?? 'UPI', reference: receipt.reference, accountId: _account),
+                note,
+                pending: widget.pending,
+                category: _category,
+              );
+        nav.pushReplacement(DoneScreen.route(t, label: receipt == null ? 'Recorded' : 'Split saved'));
       } else {
         final vpa = _vpa.text.trim();
         final payee = _payee.text.trim().isEmpty ? vpa : _payee.text.trim();
@@ -301,15 +321,26 @@ class _PaySheetState extends State<PaySheet> {
         // default for people.
         final only = _toPerson && !pick ? await Upi.personApp() : null;
         if (!mounted) return;
-        final app = only ?? await UpiPicker.show(context, amount: _paise, payee: payee, lastUsed: store.lastUpiApp, toPerson: _toPerson);
+        final request = widget.request;
+        final app = only ??
+            await UpiPicker.show(context, amount: _paise, payee: payee, lastUsed: store.lastUpiApp, toPerson: _toPerson,
+                backTo: request == null ? 'here' : 'to ${request.from ?? 'the app that asked'}');
         if (app == null || !mounted) return;
-        final p = PendingPayment(_paise, note, payee, vpa, DateTime.now(), via: app.label, accountId: _account, category: _category);
+        final p = PendingPayment(_paise, note, payee, vpa, DateTime.now(),
+            via: app.label, app: app.package, accountId: _account, category: _category);
+        if (request != null) {
+          nav.push(WaitingScreen.route(p,
+              typeAmount: !Upi.hasAmount(request.link),
+              launch: (p, {bool inside = false}) => store.startUpiPayment(p, app: app, request: request.link),
+              onReply: (h) => PayRequestScreen.finish(saved: h.txn, status: h.status)));
+          return;
+        }
         final qr = _qr?.vpa == vpa ? _qr : null;
         // Banks decline payments to a person when another app starts them by
         // link, even after the PIN. GPay takes those as a QR picture, and small
-        // shops' stickers without a merchant code too. A shop's link opens
+        // shops' stickers too (no merchant code, or 7407). A shop's link opens
         // filled in everywhere else.
-        final byLink = !_toPerson && !(qr?.mcc == null && Upi.canSendQr(app, p.amount));
+        final byLink = !_toPerson && !((qr?.mcc == null || qr?.mcc == '7407') && Upi.canSendQr(app, p.amount));
         nav.pushReplacement(WaitingScreen.route(
           p,
           fills: byLink || Upi.canSendQr(app, p.amount),
@@ -345,7 +376,7 @@ class _PaySheetState extends State<PaySheet> {
             child: Row(children: [
               Pressable(
                 semanticLabel: 'Close',
-                onTap: () => Navigator.pop(context),
+                onTap: _close,
                 child: Container(
                   width: 44,
                   height: 44,
@@ -353,7 +384,7 @@ class _PaySheetState extends State<PaySheet> {
                   child: const Icon(Icons.close_rounded, size: 20, color: K.text),
                 ),
               ),
-              Expanded(child: Center(child: Text(_tag ? 'Edit payment' : receipt != null ? 'From your receipt' : 'New payment', style: display(17, weight: FontWeight.w700)))),
+              Expanded(child: Center(child: Text(_tag ? 'Edit payment' : receipt != null ? 'From your receipt' : widget.request != null ? 'Pay ${widget.request!.from ?? 'with Karmify'}' : 'New payment', maxLines: 1, overflow: TextOverflow.ellipsis, style: display(17, weight: FontWeight.w700)))),
               if (_tag)
                 RoundIconButton(icon: Icons.delete_outline_rounded, label: 'Delete payment', color: K.coral, onTap: _delete)
               else
@@ -386,10 +417,10 @@ class _PaySheetState extends State<PaySheet> {
                           ),
                         ]),
                       ),
-                      Text(switch (t.source) { 'app' => 'via UPI app', 'receipt' => 'from receipt', _ => 'manual' }, style: body(12, color: K.muted)),
+                      Text(switch (t.source) { 'app' => 'via UPI app', 'pin' || 'seen' => 'saved after PIN', 'receipt' => 'from receipt', _ => 'manual' }, style: body(12, color: K.muted)),
                     ]),
                   )
-                else if (receipt == null)
+                else if (receipt == null && widget.request == null)
                   Row(children: [
                     Expanded(
                       child: _SegButton(label: 'Pay with UPI app', on: !_recordOnly, onTap: () => setState(() {
@@ -402,6 +433,11 @@ class _PaySheetState extends State<PaySheet> {
                       child: _SegButton(label: 'Already paid', on: _recordOnly, onTap: () => setState(() => _recordOnly = true)),
                     ),
                   ]),
+                if (t != null && t.byPin)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(onPressed: _delete, child: Text('It failed? Remove it', style: body(13, weight: FontWeight.w500, color: K.coral))),
+                  ),
                 const SizedBox(height: 8),
                 // Amount
                 Row(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.center, children: [
@@ -412,7 +448,7 @@ class _PaySheetState extends State<PaySheet> {
                       controller: _amount,
                       focusNode: _amountFocus,
                       readOnly: _tag || _amountSet,
-                      autofocus: !_tag && !widget.scanOnOpen && (receipt == null || receipt.amount == null),
+                      autofocus: !_tag && !widget.scanOnOpen && !_amountSet && (receipt == null || receipt.amount == null),
                       keyboardType: rupeeKeyboard,
                       inputFormatters: rupeeInput,
                       style: display(60),
@@ -428,7 +464,7 @@ class _PaySheetState extends State<PaySheet> {
                   ),
                 ]),
                 if (_amountSet)
-                  Center(child: Text('Set by the QR', style: body(13, color: K.muted))),
+                  Center(child: Text(widget.request == null ? 'Set by the QR' : 'Set by ${widget.request!.from ?? 'the app that asked'}', style: body(13, color: K.muted))),
                 if (receipt != null && receipt.amount != null && !receipt.amountSure && widget.pending == null)
                   Center(
                     child: Text('Check this amount against the receipt', style: body(13, weight: FontWeight.w600, color: K.coral)),
@@ -438,7 +474,20 @@ class _PaySheetState extends State<PaySheet> {
                   _ReceiptCard(name: _payee.text, receipt: receipt, onEdit: () => setState(() => _editPayee = true)),
                 ] else if (!_tag && _qr != null && !_recordOnly) ...[
                   const SizedBox(height: 8),
-                  _VendorCard(qr: _qr!, onRescan: _scan, onEdit: () => setState(() => _qr = null)),
+                  if (widget.request != null)
+                    _VendorCard(qr: _qr!, shop: _qr!.merchant)
+                  else ...[
+                    _VendorCard(qr: _qr!, shop: _shop, onRescan: _scan, onEdit: () => setState(() => _qr = null)),
+                    if (!_qr!.merchant)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: () => store.setShop(_qr!.vpa, !_shop),
+                          child: Text(_shop ? 'Marked as a shop. Some banks decline these after the PIN. Undo' : 'Is this a shop? Open any app filled in',
+                              style: body(13, weight: FontWeight.w500, color: _shop ? K.muted : K.lime)),
+                        ),
+                      ),
+                  ],
                 ] else if (!_tag) ...[
                   if (!_recordOnly) ...[
                     const SizedBox(height: 8),
@@ -517,7 +566,7 @@ class _PaySheetState extends State<PaySheet> {
                     child: Row(children: [
                       const Icon(Icons.add_circle_outline_rounded, size: 18, color: K.lime),
                       const SizedBox(width: 8),
-                      Text('Add an account to track what\'s left in it', style: body(13, weight: FontWeight.w500, color: K.lime)),
+                      Flexible(child: Text('Add an account to track what\'s left in it', style: body(13, weight: FontWeight.w500, color: K.lime))),
                     ]),
                   ),
                 const SizedBox(height: 16),
@@ -599,10 +648,11 @@ class _ReceiptCard extends StatelessWidget {
 
 /// The vendor read from a scanned QR.
 class _VendorCard extends StatelessWidget {
-  const _VendorCard({required this.qr, required this.onRescan, required this.onEdit});
+  const _VendorCard({required this.qr, required this.shop, this.onRescan, this.onEdit});
   final UpiQr qr;
-  final VoidCallback onRescan;
-  final VoidCallback onEdit;
+  final bool shop;
+  final VoidCallback? onRescan;
+  final VoidCallback? onEdit;
   @override
   Widget build(BuildContext context) => Rise(
         child: KCard(
@@ -621,19 +671,22 @@ class _VendorCard extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
                   Flexible(child: Text(qr.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(15, weight: FontWeight.w600))),
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(color: K.chip, borderRadius: BorderRadius.circular(6)),
-                    child: Text(qr.merchant ? 'Merchant' : 'Person', style: body(10, weight: FontWeight.w600, color: K.lime)),
-                  ),
+                  // Many shops' QRs don't say they are one, so "Person" would be a guess.
+                  if (shop) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(color: K.chip, borderRadius: BorderRadius.circular(6)),
+                      child: Text('Shop', style: body(10, weight: FontWeight.w600, color: K.lime)),
+                    ),
+                  ],
                 ]),
                 const SizedBox(height: 2),
                 Text(qr.vpa, maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(12, weight: FontWeight.w400, color: K.muted)),
               ]),
             ),
-            IconButton(onPressed: onRescan, tooltip: 'Scan again', icon: const Icon(Icons.qr_code_scanner_rounded, color: K.text, size: 20)),
-            IconButton(onPressed: onEdit, tooltip: 'Enter manually', icon: const Icon(Icons.edit_outlined, color: K.muted, size: 20)),
+            if (onRescan != null) IconButton(onPressed: onRescan, tooltip: 'Scan again', icon: const Icon(Icons.qr_code_scanner_rounded, color: K.text, size: 20)),
+            if (onEdit != null) IconButton(onPressed: onEdit, tooltip: 'Enter manually', icon: const Icon(Icons.edit_outlined, color: K.muted, size: 20)),
           ]),
         ),
       );

@@ -21,6 +21,8 @@ void main() {
   late Store store;
   late Directory dir;
   var comesBack = false;
+  var pinSeen = false;
+  String? raw; // what the app answers to a link, often nothing
 
   // The phone side: the QR is handed over and nothing else happens.
   void phone(WidgetTester tester) {
@@ -28,13 +30,16 @@ void main() {
     m.setMockMethodCallHandler(const MethodChannel('karmify/upi'), (c) async => switch (c.method) {
           'returnAccess' => {'screens': comesBack, 'front': comesBack},
           'remind' => null,
+          'pinEntered' => pinSeen,
+          'pay' => <String, Object?>{'resultCode': 0, 'raw': raw},
+          'lateReplies' => <Object?>[],
           _ => true,
         });
     m.setMockMethodCallHandler(SystemChannels.platform, (c) async => null);
   }
 
   PendingPayment draft() =>
-      PendingPayment(30000, 'dinner ### me rahul amit', 'Shop', 'shop@okaxis', DateTime.now(), via: 'GPay');
+      PendingPayment(30000, 'dinner ### me rahul amit', 'Shop', 'shop@okaxis', DateTime.now(), via: 'GPay', app: gpay.package);
   Future<Handoff> pay(PendingPayment p, {bool inside = false}) => store.payInsideApp(p, app: gpay);
 
   Future<void> show(WidgetTester tester, {bool cold = false, Launch? launch, bool wait = true}) async {
@@ -132,6 +137,17 @@ void main() {
     expect(how, [false, true]);
     expect(find.text('Waiting for your payment'), findsOneWidget);
     expect(store.waiting.length, 1);
+  });
+
+  testWidgets('a payment the app wrongly called failed can still be saved', (tester) async {
+    await show(tester, launch: (p, {bool inside = false}) async =>
+        (opened: true, filled: true, status: UpiStatus.failure, txn: null));
+    await tester.tap(find.text('It did go through'));
+    await tester.tap(find.text('It did go through')); // double tap
+    await settle(tester);
+    expect(find.byType(DoneScreen), findsOneWidget);
+    expect(store.txns.length, 1);
+    expect(store.balances['rahul'], 10000);
   });
 
   testWidgets('keeps paying inside once the link was declined', (tester) async {
@@ -257,6 +273,128 @@ void main() {
     expect(find.text('Close'), findsOneWidget);
   });
 
+  testWidgets('saves by itself when the phone saw the PIN', (tester) async {
+    comesBack = pinSeen = true;
+    addTearDown(() => comesBack = pinSeen = false);
+    await show(tester);
+    leaveAndReturn(tester);
+    await tester.pump(); // the first frame after coming back
+    expect(find.text('Checking your payment'), findsOneWidget);
+    expect(find.text('Did it go through?'), findsNothing);
+    await settle(tester);
+    expect(find.byType(DoneScreen), findsOneWidget);
+    expect(find.text('Saved, not confirmed'), findsOneWidget);
+    expect(find.text('Paid with GPay'), findsNothing);
+    expect(find.textContaining('You entered your UPI PIN'), findsOneWidget);
+    expect(store.waiting, isEmpty);
+    expect(store.txns.single.unsure, true);
+    expect(store.txns.single.via, 'GPay');
+    expect(store.balances['rahul'], 10000);
+
+    await tester.tap(find.text('Done')); // seen, and left as it is
+    await settle(tester);
+    expect(find.text('home'), findsOneWidget);
+    expect(store.txns.single.unsure, false);
+    expect(store.balances['rahul'], 10000);
+  });
+
+  testWidgets('a payment saved from the PIN can still be marked as failed', (tester) async {
+    comesBack = pinSeen = true;
+    addTearDown(() => comesBack = pinSeen = false);
+    await show(tester);
+    leaveAndReturn(tester);
+    await settle(tester);
+    await tester.tap(find.text('It failed'));
+    await tester.tap(find.text('It failed'), warnIfMissed: false); // double tap
+    await settle(tester);
+    expect(find.text('home'), findsOneWidget);
+    expect(store.txns, isEmpty);
+    expect(store.balances['rahul'], 0);
+  });
+
+  testWidgets('asks when no PIN was seen', (tester) async {
+    comesBack = true;
+    addTearDown(() => comesBack = false);
+    await show(tester);
+    leaveAndReturn(tester);
+    await settle(tester);
+    expect(find.text('Did it go through?'), findsOneWidget);
+    expect(store.txns, isEmpty);
+  });
+
+  testWidgets('an empty reply from the app is settled by the PIN too', (tester) async {
+    comesBack = pinSeen = true;
+    addTearDown(() => comesBack = pinSeen = false);
+    await show(tester, launch: (p, {bool inside = false}) => store.startUpiPayment(p, app: gpay));
+    leaveAndReturn(tester);
+    await settle(tester);
+    expect(store.txns.length, 1);
+    expect(store.waiting, isEmpty);
+    expect(find.byType(DoneScreen), findsOneWidget);
+  });
+
+  for (final odd in ['Status=SUCCESS&responseCode=ZM', 'Status=SUBMITTED&responseCode=']) {
+    testWidgets('asks after "$odd", even when the PIN was seen', (tester) async {
+      comesBack = pinSeen = true;
+      raw = odd;
+      addTearDown(() => (comesBack = pinSeen = false, raw = null));
+      await show(tester, launch: (p, {bool inside = false}) => store.startUpiPayment(p, app: gpay));
+      leaveAndReturn(tester);
+      await settle(tester);
+      expect(find.text('Did it go through?'), findsOneWidget);
+      expect(store.txns, isEmpty);
+      expect(store.waiting.length, 1);
+    });
+  }
+
+  testWidgets('turning on usage access does not answer the question', (tester) async {
+    await show(tester);
+    leaveAndReturn(tester);
+    await settle(tester);
+    expect(find.text('Did it go through?'), findsOneWidget);
+    comesBack = pinSeen = true;
+    addTearDown(() => comesBack = pinSeen = false);
+    leaveAndReturn(tester);
+    await settle(tester);
+    expect(find.text('Did it go through?'), findsOneWidget);
+    expect(store.txns, isEmpty);
+  });
+
+  testWidgets('a receipt being read counts for more than the PIN', (tester) async {
+    comesBack = pinSeen = true;
+    addTearDown(() => comesBack = pinSeen = false);
+    await show(tester);
+    store.receiptComing = true;
+    leaveAndReturn(tester);
+    await settle(tester);
+    expect(store.txns, isEmpty);
+    expect(store.waiting.length, 1);
+  });
+
+  testWidgets('a receipt completes a payment saved from the PIN', (tester) async {
+    comesBack = pinSeen = true;
+    addTearDown(() => comesBack = pinSeen = false);
+    await show(tester);
+    final p = store.waiting.single;
+    leaveAndReturn(tester);
+    await settle(tester);
+    await tester.runAsync(() => store.saveReceipt(
+        Txn(at: DateTime.now(), amount: 30000, isDebit: true, source: 'receipt', counterparty: 'Ramesh', reference: '435911802276'),
+        'dinner ### me rahul amit', pending: p));
+    await settle(tester);
+    final t = store.txns.single;
+    expect((t.reference, t.source, t.byPin), ('435911802276', 'receipt', false));
+    expect(store.balances['rahul'], 10000);
+  });
+
+  testWidgets('"It did go through" does not save it twice', (tester) async {
+    await show(tester, launch: (p, {bool inside = false}) async => (opened: true, filled: true, status: UpiStatus.failure, txn: null));
+    await tester.runAsync(() => store.recordManual(amount: 30000, note: 'dinner ### me rahul amit', payee: 'Shop', vpa: 'shop@okaxis'));
+    await settle(tester);
+    expect(find.byType(WaitingScreen), findsNothing); // it was saved after all
+    expect(store.txns.length, 1);
+  });
+
   testWidgets('offers to come back by itself only until it is set up', (tester) async {
     comesBack = false;
     await show(tester);
@@ -272,6 +410,20 @@ void main() {
     comesBack = false;
   });
 
+  testWidgets('a payment saved from the PIN fits a small phone with large text', (tester) async {
+    comesBack = pinSeen = true;
+    addTearDown(() => comesBack = pinSeen = false);
+    await show(tester);
+    tester.view.physicalSize = const Size(960, 1700);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    leaveAndReturn(tester);
+    await settle(tester);
+    expect(find.byType(DoneScreen), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    expect(tester.getRect(find.text('Done')).bottom, lessThan(1700 / 3));
+  });
+
   testWidgets('fits a small phone with large text', (tester) async {
     await show(tester);
     tester.view.physicalSize = const Size(960, 1700);
@@ -284,10 +436,18 @@ void main() {
 }
 
 void leaveAndReturn(WidgetTester tester) {
-  for (final s in [
-    AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused,
-    AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed,
-  ]) {
+  leave(tester);
+  comeBack(tester);
+}
+
+void leave(WidgetTester tester) {
+  for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+    tester.binding.handleAppLifecycleStateChanged(s);
+  }
+}
+
+void comeBack(WidgetTester tester) {
+  for (final s in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
     tester.binding.handleAppLifecycleStateChanged(s);
   }
 }

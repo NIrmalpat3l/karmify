@@ -35,6 +35,30 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- "Karmify" among the UPI apps that other apps offer at checkout. It
+             splits the payment and passes the link on to a real UPI app. -->
+        <activity
+            android:name=".PayRequestActivity"
+            android:exported="true"
+            android:autoRemoveFromRecents="true"
+            android:label="Karmify: split, then pay"
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize">
+            <meta-data
+              android:name="io.flutter.embedding.android.NormalTheme"
+              android:resource="@style/NormalTheme"
+              />
+            <!-- The link is a payment, not a page inside Karmify. -->
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false"/>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="upi" android:host="pay"/>
+            </intent-filter>
+        </activity>
         <!-- "Karmify" in the Share menu, for UPI receipts. -->
         <activity
             android:name=".ShareActivity"

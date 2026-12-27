@@ -77,3 +77,37 @@ class ReturnRule(
         const val NOTICE_MS = 4000L
     }
 }
+
+/**
+ * Whether [events], since a payment was handed to [payApp], show that you
+ * entered your UPI PIN for it: the PIN screen closed and the app itself went on
+ * to its next screen, instead of asking again or dropping you straight back. A
+ * call, the home screen or a locked phone closes the PIN screen too, but then
+ * something else, or nothing, comes next. It says nothing about the bank's
+ * answer: a payment can still fail after the PIN.
+ *
+ * Only looks up to your return to Karmify ([self]), so a later payment made in
+ * the same app isn't mistaken for this one.
+ */
+fun pinEntered(events: List<ScreenEvent>, payApp: String, self: String, now: Long): Boolean {
+    var inPayApp = false
+    var openedAt = 0L
+    var closedAt = 0L
+    var next: String? = null // the app that opened first after the PIN screen
+    var end = now
+    for (e in events) {
+        if (e.opened && e.app == self && inPayApp) { end = e.at; break }
+        if (e.opened && e.app == payApp) inPayApp = true
+        val pin = e.app == payApp && e.screen == ReturnRule.PIN_SCREEN
+        when {
+            pin && e.opened -> { openedAt = e.at; closedAt = 0; next = null }
+            pin -> if (closedAt == 0L) closedAt = e.at
+            e.opened && closedAt > 0 && next == null -> next = e.app
+        }
+    }
+    // Too short to have typed a PIN, or left at once: backed out.
+    return next == payApp && openedAt > 0 && closedAt - openedAt >= PIN_TYPING_MS && end - closedAt >= PIN_RESULT_MS
+}
+
+private const val PIN_TYPING_MS = 1000L
+private const val PIN_RESULT_MS = 2500L

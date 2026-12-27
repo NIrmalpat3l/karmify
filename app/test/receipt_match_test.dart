@@ -32,4 +32,23 @@ void main() {
   });
 
   test('a different amount never matches', () => expect(find(const Receipt(amount: 2100, amountSure: true, payee: 'Canteen')), isNull));
+
+  group('a payment you already have', () {
+    Txn t(String payee, String vpa, int minute, {String source = 'pin', String? ref}) => Txn(
+        id: minute, at: DateTime(2026, 12, 26, 13, minute), amount: 2000, isDebit: true, source: source, counterparty: payee, vpa: vpa,
+        via: 'GPay', reference: ref);
+
+    test('saved from the PIN is found under the bank\'s name for it', () {
+      final saved = t('Sharma Dhaba', 'shop@okaxis', 10);
+      const r = Receipt(amount: 2000, amountSure: true, payee: 'RAMESH KUMAR');
+      expect(savedFor(r, [saved], now), saved);
+      expect(savedFor(r, [t('Sharma Dhaba', 'shop@okaxis', 10, source: 'manual')], now), isNull);
+    });
+
+    test('is found by its reference', () {
+      final saved = t('A', 'a@upi', 10, source: 'app', ref: '435911802276');
+      expect(savedFor(const Receipt(amount: 2000, amountSure: true, reference: '435911802276'), [saved], now), saved);
+      expect(savedFor(const Receipt(amount: 2000, amountSure: true, reference: '435911800000', payee: 'A'), [saved], now), isNull);
+    });
+  });
 }

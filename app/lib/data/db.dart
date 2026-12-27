@@ -109,6 +109,41 @@ class AppDb {
       ? _db.delete('meta', where: 'k = ?', whereArgs: [k])
       : _db.insert('meta', {'k': k, 'v': v}, conflictAlgorithm: ConflictAlgorithm.replace);
 
+  /// Changes one value in a single step, so two open Karmify windows can't
+  /// overwrite each other. Returns what was saved.
+  Future<String?> editMeta(String k, String? Function(String? now) edit) => _db.transaction((tx) async {
+        final r = await tx.query('meta', where: 'k = ?', whereArgs: [k]);
+        final v = edit(r.isEmpty ? null : r.first['v'] as String?);
+        if (v == null) {
+          await tx.delete('meta', where: 'k = ?', whereArgs: [k]);
+        } else {
+          await tx.insert('meta', {'k': k, 'v': v}, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        return v;
+      });
+
+  /// Turns a waiting payment into a saved one in a single step, so it can't be
+  /// saved twice or lost halfway. [take] removes it from the saved waiting list,
+  /// or returns null if it's no longer there; then nothing changes. Returns the
+  /// new id and what's still waiting.
+  Future<({int id, String? waiting})?> settle(
+          ({String? left})? Function(String? now) take, Txn t, List<Entry> Function(int id) splits) =>
+      _db.transaction((tx) async {
+        final r = await tx.query('meta', where: 'k = ?', whereArgs: ['pending']);
+        final taken = take(r.isEmpty ? null : r.first['v'] as String?);
+        if (taken == null) return null;
+        if (taken.left == null) {
+          await tx.delete('meta', where: 'k = ?', whereArgs: ['pending']);
+        } else {
+          await tx.update('meta', {'v': taken.left}, where: 'k = ?', whereArgs: ['pending']);
+        }
+        final id = await tx.insert('txns', t.toRow()..remove('id'));
+        for (final e in splits(id)) {
+          await tx.insert('entries', e.toRow()..remove('id'));
+        }
+        return (id: id, waiting: taken.left);
+      });
+
   Future<void> wipe() => _db.transaction((tx) async {
         for (final t in ['people', 'txns', 'entries', 'meta', 'accounts']) {
           await tx.delete(t);

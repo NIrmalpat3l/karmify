@@ -8,7 +8,7 @@ import 'widgets.dart';
 /// Bottom sheet listing every UPI app installed on the phone, like a
 /// checkout page. Returns the app picked, or null.
 class UpiPicker extends StatelessWidget {
-  const UpiPicker({super.key, required this.amount, required this.payee, this.lastUsed, this.toPerson = false});
+  const UpiPicker({super.key, required this.amount, required this.payee, this.lastUsed, this.toPerson = false, this.backTo = 'here'});
   final Paise amount;
   final String payee;
   final String? lastUsed;
@@ -16,13 +16,16 @@ class UpiPicker extends StatelessWidget {
   /// Only Google Pay opens a payment to a person filled in; say so.
   final bool toPerson;
 
-  static Future<UpiApp?> show(BuildContext context, {required Paise amount, required String payee, String? lastUsed, bool toPerson = false}) =>
+  /// Where you go after paying, as in "come back here".
+  final String backTo;
+
+  static Future<UpiApp?> show(BuildContext context, {required Paise amount, required String payee, String? lastUsed, bool toPerson = false, String backTo = 'here'}) =>
       showModalBottomSheet<UpiApp>(
         context: context,
         backgroundColor: K.surface,
         isScrollControlled: true,
         shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-        builder: (_) => UpiPicker(amount: amount, payee: payee, lastUsed: lastUsed, toPerson: toPerson),
+        builder: (_) => UpiPicker(amount: amount, payee: payee, lastUsed: lastUsed, toPerson: toPerson, backTo: backTo),
       );
 
   @override
@@ -79,7 +82,7 @@ class UpiPicker extends StatelessWidget {
           Text(
             toPerson
                 ? 'GPay opens filled in, up to ₹2,000. In other apps, scan the QR again or paste the UPI ID, which Karmify copies for you.'
-                : 'You confirm with your UPI PIN in that app, then come back here.',
+                : 'You confirm with your UPI PIN in that app, then come back $backTo.',
             style: body(12, color: K.muted, height: 1.4),
           ),
         ]),

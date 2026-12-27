@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -30,6 +32,13 @@ class Store extends ChangeNotifier {
 
   /// Payments handed to a UPI app that nobody has confirmed yet, newest first.
   List<PendingPayment> waiting = const [];
+  int _waitingEdits = 0;
+
+  /// A shared receipt is being read. It says more than the PIN, so wait for it.
+  bool receiptComing = false;
+
+  /// UPI IDs you said belong to a shop, though their QR doesn't say so.
+  Set<String> shops = const {};
   String? lastUpiApp; // package name of the app used last time
 
   static Future<Store> open() async {
@@ -198,13 +207,21 @@ class Store extends ChangeNotifier {
 
   // ---------- loading ----------
 
+  /// Picks up what the other Karmify window saved: paying for another app opens
+  /// one of its own.
+  Future<void> refresh() => _reload();
+
   Future<void> _reload() async {
+    final edits = _waitingEdits;
     txns = await _db.txns();
     peopleList = await _db.people();
     entries = await _db.entries();
     accounts = await _db.accounts();
     lastAccountId = int.tryParse(await _db.meta('last_account') ?? '');
-    waiting = PendingPayment.decodeList(await _db.meta('pending'));
+    shops = {...?(jsonDecode(await _db.meta('shops') ?? '[]') as List?)?.cast<String>()};
+    final saved = PendingPayment.decodeList(await _db.meta('pending'));
+    // Unless it changed meanwhile: what was read is old then.
+    if (edits == _waitingEdits) waiting = saved;
     lastUpiApp = await _db.meta('last_upi_app');
     notifyListeners();
   }
@@ -220,22 +237,33 @@ class Store extends ChangeNotifier {
 
   // ---------- splitting ----------
 
-  /// Attaches a note ("dinner ### me rahul amit") to a payment and writes the
-  /// resulting shares. Re-tagging replaces the old split.
-  Future<Txn> tag(Txn t, String note, {SpendCategory? category}) async {
+  /// [t] with its note, your share and a category, and the splits that go with
+  /// it once it has an id.
+  (Txn, List<Entry> Function(int id)) _split(Txn t, String note, SpendCategory? category) {
     final parsed = parseNote(note, t.amount);
-    await _ensurePeople(parsed.shares.map((s) => s.person));
-    final updated = t.copyWith(
+    final done = t.copyWith(
       note: note.trim(),
       myShare: parsed.myShare,
       category: category ?? t.category ?? guessCategory(description: parsed.description, payee: t.counterparty, vpa: t.vpa),
     );
+    return (
+      done,
+      (id) => [
+            for (final s in parsed.shares)
+              if (s.person != meKey)
+                Entry(person: s.person, amount: s.paise, txnId: id, kind: 'split', at: t.at, memo: parsed.description),
+          ],
+    );
+  }
+
+  /// Attaches a note ("dinner ### me rahul amit") to a payment and writes the
+  /// resulting shares. Re-tagging replaces the old split.
+  Future<Txn> tag(Txn t, String note, {SpendCategory? category}) async {
+    final (updated, splits) = _split(t, note, category);
+    final entries = splits(t.id!);
+    await _ensurePeople(entries.map((e) => e.person));
     await _db.updateTxn(updated);
-    await _db.replaceSplits(t.id!, [
-      for (final s in parsed.shares)
-        if (s.person != meKey)
-          Entry(person: s.person, amount: s.paise, txnId: t.id, kind: 'split', at: t.at, memo: parsed.description),
-    ]);
+    await _db.replaceSplits(t.id!, entries);
     await _reload();
     return updated;
   }
@@ -272,57 +300,197 @@ class Store extends ChangeNotifier {
 
   // ---------- paying through a UPI app ----------
 
-  /// Opens [app] with the payment filled in and reads its reply.
+  /// Opens [app] with the payment filled in and acts on its reply.
   /// - success: the split is saved right away
-  /// - cancelled / failed: nothing is saved
-  /// - no clear reply: kept waiting until you say whether it went through
-  Future<Handoff> startUpiPayment(PendingPayment p, {required UpiApp app, String? qrRaw}) async {
+  /// - failed: nothing is saved
+  /// - no reply: saved if the phone saw you enter your PIN, or else kept
+  ///   waiting until you say whether it went through
+  /// - an unclear one, such as "submitted": always kept waiting
+  ///
+  /// [request] is another app's payment link, passed on as it is. The answer
+  /// goes back to that app, so Karmify doesn't bring itself to the front.
+  Future<Handoff> startUpiPayment(PendingPayment p, {required UpiApp app, String? qrRaw, String? request}) async {
+    final uri = request ?? _payUri(p, qrRaw);
+    // A shop only you say is one: banks often decline those after the PIN.
+    final doubt = request == null && isShop(p.vpa);
+    p = p.copyWith(link: uri, ask: doubt);
     await _wait(p);
     await _used(app);
-    final uri = _payUri(p, qrRaw);
     // Shopping-style payments usually return on their own, with a result worth
     // waiting for, so step in later.
-    await Upi.remind('Paid ${inr(p.amount)} to ${p.payee}?', 'Tap to save it in Karmify', app,
-        amount: Upi.hasAmount(uri) ? null : p.amount, settle: const Duration(seconds: 9));
+    if (request == null) {
+      await Upi.remind('Paid ${inr(p.amount)} to ${p.payee}?', 'Tap to save it in Karmify', app,
+          amount: Upi.hasAmount(uri) ? null : p.amount, settle: const Duration(seconds: 9));
+    }
     final r = await Upi.payWith(app, uri);
     if (r.notOpened) {
       await Clipboard.setData(ClipboardData(text: p.vpa));
       return (opened: false, filled: false, status: null, txn: null);
     }
-    Txn? t;
+    return (opened: true, filled: true, status: r.status, txn: await _answered(p, r));
+  }
+
+  /// Acts on the UPI app's reply to [p]. Returns the payment if it's saved.
+  Future<Txn?> _answered(PendingPayment p, UpiResult r) async {
     switch (r.status) {
       case UpiStatus.success:
-        // Already answered, or saved from its receipt, while the app was open.
-        if (!isWaiting(p)) break;
-        await dropPending(p);
-        t = await recordManual(
-          amount: p.amount,
-          note: p.note,
-          payee: p.payee,
-          vpa: p.vpa,
-          via: app.label,
-          at: p.startedAt,
-          source: 'app',
-          reference: r.reference,
-          accountId: p.accountId,
-          category: p.category,
-        );
-      case UpiStatus.cancelled:
+        final t = await _record(p, source: 'app', reference: r.reference);
+        if (t != null) return t;
+        // Saved from the PIN in the meantime: now it's certain.
+        final saved = await _savedFrom(p);
+        if (saved == null) return null;
+        await confirm(saved, reference: r.reference);
+        return saved.confirmed('app', reference: r.reference);
       case UpiStatus.failure:
-        await dropPending(p);
-      case UpiStatus.submitted:
+      case UpiStatus.cancelled:
+        if (!await _take(p)) {
+          final saved = await _savedFrom(p);
+          if (saved != null) await deleteTxn(saved);
+        }
+        // So the next payment there goes the way that does work.
+        if (r.status == UpiStatus.failure && isShop(p.vpa)) await setShop(p.vpa, false);
+        return null;
+      case UpiStatus.unknown when !r.answered:
+        return settleByPin(p);
+      case UpiStatus.submitted: // the bank is still deciding
       case UpiStatus.unknown:
+        await askAbout(p);
+        return null;
     }
-    return (opened: true, filled: true, status: r.status, txn: t);
   }
+
+  /// Replies that arrived after Android had closed Karmify.
+  Future<void> readLateReplies() async {
+    for (final (link, r) in await Upi.lateReplies()) {
+      final p = waiting.where((w) => w.link == link).firstOrNull;
+      if (p != null) await _answered(p, r);
+    }
+  }
+
+  /// What [p] was saved as, if it was: from the PIN, or in [any] way.
+  Future<Txn?> _savedFrom(PendingPayment p, {bool any = false}) async {
+    await _reload(); // maybe by the other window
+    return txns.where((t) => (any || t.byPin) && t.isPayment && t.amount == p.amount && t.at.isAtSameMomentAs(_ms(p.startedAt))).firstOrNull;
+  }
+
+  static DateTime _ms(DateTime d) => DateTime.fromMillisecondsSinceEpoch(d.millisecondsSinceEpoch);
 
   /// The user says a pending payment went through. Null if it was already
   /// answered, so a double tap can't save it twice.
-  Future<Txn?> confirmPending(PendingPayment p) async {
-    if (!isWaiting(p)) return null;
-    await dropPending(p);
-    return recordManual(amount: p.amount, note: p.note, payee: p.payee, vpa: p.vpa, via: p.via ?? 'UPI', at: p.startedAt, accountId: p.accountId, category: p.category);
+  Future<Txn?> confirmPending(PendingPayment p) => _record(p, source: 'manual');
+
+  /// The app said it failed, or you did, but the money went out after all.
+  /// Returns the one you have if its receipt already saved it.
+  Future<Txn> recordAnyway(PendingPayment p) async {
+    await _reload();
+    if (savedLike(p) case final t?) return t;
+    return recordManual(
+        amount: p.amount, note: p.note, payee: p.payee, vpa: p.vpa, via: p.via ?? 'UPI', at: p.startedAt,
+        accountId: p.accountId, category: p.category);
   }
+
+  /// A saved payment that looks like [p]: same amount and payee, about then.
+  Txn? savedLike(PendingPayment p) => txns
+      .where((t) =>
+          t.isPayment && t.amount == p.amount && (t.vpa == p.vpa || t.counterparty == p.payee) &&
+          t.at.difference(p.startedAt).inMinutes.abs() <= 30 && !t.at.isBefore(p.startedAt.subtract(const Duration(minutes: 2))))
+      .firstOrNull;
+
+  /// Saves a waiting payment if the phone's screen history shows you entered
+  /// your PIN for it. Apps don't report the result of most payments, and this
+  /// is the most Karmify can see. Null if it can't tell, or shouldn't.
+  Future<Txn?> settleByPin(PendingPayment p) async {
+    final now = waiting.where((w) => w.isSame(p)).firstOrNull;
+    if (now == null || now.ask || now.app == null || !await Upi.pinEntered(now.app!, now.startedAt)) return null;
+    return _record(now, source: 'pin');
+  }
+
+  /// The same for every payment still waiting, for when Karmify was closed
+  /// while you paid. Returns the ones it saved, newest first.
+  Future<List<Txn>> settleWaiting() async => [
+        for (final p in [...waiting])
+          if (DateTime.now().difference(p.startedAt).inHours < 24) ?await settleByPin(p),
+      ];
+
+  /// From now on only you decide whether [p] went through.
+  Future<void> askAbout(PendingPayment p) =>
+      _editWaiting((all) => [for (final w in all) w.isSame(p) ? w.copyWith(ask: true) : w]);
+
+  /// Saves waiting payment [p] and takes it off the list. Null if someone else
+  /// already did: a double tap, its receipt, or the other window.
+  ///
+  /// [receipt] has the details read from its receipt, which count for more.
+  Future<Txn?> _record(PendingPayment p, {required String source, String? reference, Txn? receipt, String? note, int? Function()? account, SpendCategory? category}) async {
+    if (!isWaiting(p)) return null;
+    // Off the list at once, so a second tap finds nothing.
+    waiting = [for (final w in waiting) if (!w.isSame(p)) w];
+    final mine = ++_waitingEdits;
+    notifyListeners();
+    final accountId = account == null ? p.accountId : account();
+    final (t, splits) = _split(
+        (receipt ??
+                Txn(at: _ms(p.startedAt), amount: p.amount, isDebit: true, source: source, counterparty: p.payee,
+                    vpa: p.vpa, via: p.via ?? 'UPI', reference: reference))
+            .withAccount(accountId),
+        note ?? p.note,
+        category ?? p.category);
+    try {
+      await _ensurePeople(splits(0).map((e) => e.person));
+      final done = await _db.settle((now) {
+        final all = PendingPayment.decodeList(now);
+        final left = [for (final w in all) if (!w.isSame(p)) w];
+        if (left.length == all.length) return null;
+        return (left: left.isEmpty ? null : PendingPayment.encodeList(left));
+      }, t, splits);
+      if (done == null) return null;
+      if (mine == _waitingEdits) waiting = PendingPayment.decodeList(done.waiting);
+      if (accountId != null) await _setLastAccount(accountId);
+      return Txn.fromRow(t.toRow()..['id'] = done.id);
+    } finally {
+      await _reload(); // if it couldn't be saved, it's waiting again
+    }
+  }
+
+  /// Saves a payment read from a receipt. [pending] is the one started here
+  /// that it belongs to; if that was saved from the PIN meanwhile, the receipt
+  /// completes it instead of adding a second one.
+  Future<Txn> saveReceipt(Txn receipt, String note, {PendingPayment? pending, SpendCategory? category}) async {
+    if (pending != null) {
+      final t = await _record(pending, source: 'receipt', receipt: receipt, note: note, account: () => receipt.accountId, category: category);
+      if (t != null) return t;
+    }
+    final saved = pending == null ? null : await _savedFrom(pending, any: true);
+    if (receipt.accountId case final id?) await _setLastAccount(id);
+    final id = saved?.id ?? await _db.insertTxn(receipt);
+    return tag(Txn.fromRow(receipt.toRow()..['id'] = id), note, category: category);
+  }
+
+  /// You've looked at a payment saved from your PIN, and left it as it is.
+  Future<void> seen(Txn t) async {
+    final now = txns.where((x) => x.id == t.id).firstOrNull;
+    if (now == null || !now.unsure) return;
+    await _db.updateTxn(now.seen());
+    await _reload();
+  }
+
+  /// [t] did go through, says the app or its receipt.
+  Future<void> confirm(Txn t, {String source = 'app', String? reference}) async {
+    // Its note may have been edited since [t] was read.
+    final now = txns.where((x) => x.id == t.id).firstOrNull;
+    if (now == null || !now.byPin) return;
+    await _db.updateTxn(now.confirmed(source, reference: reference));
+    await _reload();
+  }
+
+  /// Remembers whether [vpa] is a shop, for QRs that don't say.
+  Future<void> setShop(String vpa, bool shop) async {
+    final id = vpa.trim().toLowerCase();
+    shops = shop ? {...shops, id} : ({...shops}..remove(id));
+    notifyListeners();
+    await _db.setMeta('shops', jsonEncode(shops.toList()));
+  }
+
+  bool isShop(String vpa) => shops.contains(vpa.trim().toLowerCase());
 
   /// For payments an app won't take by link: those to people, and any it
   /// declined. Apps that read a QR picture get one and open filled in; for the
@@ -347,17 +515,33 @@ class Store extends ChangeNotifier {
     await _db.setMeta('last_upi_app', app.package);
   }
 
-  bool isWaiting(PendingPayment p) => waiting.any((w) => w.startedAt == p.startedAt);
+  bool isWaiting(PendingPayment p) => waiting.any((w) => w.isSame(p));
 
-  Future<void> _wait(PendingPayment p) => _saveWaiting([p, ...waiting]);
+  Future<void> _wait(PendingPayment p) => _editWaiting((all) => [p, ...all]);
 
-  Future<void> dropPending(PendingPayment p) =>
-      _saveWaiting([for (final w in waiting) if (w.startedAt != p.startedAt) w]);
+  Future<void> dropPending(PendingPayment p) => _take(p);
 
-  Future<void> _saveWaiting(List<PendingPayment> all) async {
-    waiting = all;
+  /// Takes [p] off the waiting list. True only for the one caller that did.
+  Future<bool> _take(PendingPayment p) async {
+    if (!isWaiting(p)) return false;
+    var had = false;
+    await _editWaiting((all) {
+      final rest = [for (final w in all) if (!w.isSame(p)) w];
+      had = rest.length < all.length; // the last run is on what's saved
+      return rest;
+    });
+    return had;
+  }
+
+  Future<void> _editWaiting(List<PendingPayment> Function(List<PendingPayment>) edit) async {
+    waiting = edit(waiting);
+    final mine = ++_waitingEdits;
     notifyListeners();
-    await _db.setMeta('pending', all.isEmpty ? null : PendingPayment.encodeList(all));
+    final saved = await _db.editMeta('pending', (now) {
+      final all = edit(PendingPayment.decodeList(now));
+      return all.isEmpty ? null : PendingPayment.encodeList(all);
+    });
+    if (mine == _waitingEdits) waiting = PendingPayment.decodeList(saved);
   }
 
   // ---------- people ----------

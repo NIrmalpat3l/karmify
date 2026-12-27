@@ -17,10 +17,10 @@ import 'widgets.dart';
 typedef Launch = Future<Handoff> Function(PendingPayment p, {bool inside});
 
 /// Opens the UPI app, stays behind it while you pay, and is what you see on
-/// coming back: one tap says whether the payment went through. UPI apps don't
-/// report the result of a payment to a person, so Karmify has to ask.
+/// coming back. The payment is saved by itself if the app reports it, or if the
+/// phone saw you enter your UPI PIN. Otherwise one tap says how it went.
 class WaitingScreen extends StatefulWidget {
-  const WaitingScreen({super.key, required this.payment, this.launch, this.fills = true});
+  const WaitingScreen({super.key, required this.payment, this.launch, this.fills = true, this.typeAmount = false, this.onReply});
   final PendingPayment payment;
 
   /// Null when Karmify was closed while you paid: then it only asks.
@@ -29,9 +29,16 @@ class WaitingScreen extends StatefulWidget {
   /// Whether the app is expected to open with the payment filled in.
   final bool fills;
 
-  static Route<void> route(PendingPayment p, {Launch? launch, bool fills = true}) => PageRouteBuilder(
+  /// Its link names no amount, so it has to be typed in the app.
+  final bool typeAmount;
+
+  /// Set when another app asked for this payment: gets the outcome once you're
+  /// back, instead of Karmify asking or showing it.
+  final void Function(Handoff h)? onReply;
+
+  static Route<void> route(PendingPayment p, {Launch? launch, bool fills = true, bool typeAmount = false, void Function(Handoff h)? onReply}) => PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 350),
-        pageBuilder: (_, __, ___) => WaitingScreen(payment: p, launch: launch, fills: fills),
+        pageBuilder: (_, __, ___) => WaitingScreen(payment: p, launch: launch, fills: fills, typeAmount: typeAmount, onReply: onReply),
         transitionsBuilder: (_, a, __, child) {
           final t = CurvedAnimation(parent: a, curve: Curves.easeOutCubic);
           return FadeTransition(
@@ -45,7 +52,7 @@ class WaitingScreen extends StatefulWidget {
   State<WaitingScreen> createState() => _WaitingScreenState();
 }
 
-enum _Stage { opening, paying, asking, failed, declined }
+enum _Stage { opening, paying, checking, asking, failed, declined }
 
 class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserver {
   /// Long enough to read "Opening GPay" and for this screen to finish arriving
@@ -67,6 +74,11 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
   bool _inside = false; // a link was refused, so stay with paying inside
   bool _busy = false; // answering, so ignore a second tap
   bool _comesBack = true; // by itself; offer to turn it on when it doesn't
+  bool _seesPin = false; // so it can tell by itself that you paid
+  bool _handedBack = false; // the app that asked has its answer
+  bool _pending = false; // the app says the bank is still deciding
+  bool _left = false; // the UPI app has been in front since it was opened
+  Handoff? _reply; // came early, while the app was still open
   Store? _store;
 
   @override
@@ -79,7 +91,11 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
 
   Future<void> _checkReturn() async {
     final a = await Upi.returnAccess();
-    if (mounted) setState(() => _comesBack = a.ready);
+    if (!mounted) return;
+    setState(() {
+      _comesBack = a.ready;
+      _seesPin = a.screens;
+    });
   }
 
   @override
@@ -93,10 +109,16 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      _left = true;
+      // The app that asked is waiting, so an answer must not be passed on while
+      // the UPI app is still opening on top.
+      if (widget.onReply != null) _away = true;
+    }
     if (state == AppLifecycleState.paused) {
       _away = _wasAway = true;
       // Nothing is drawn while hidden, so on return it only has to fade in.
-      if (!_launching) _ask();
+      if (!_launching) _rest();
     }
     if (state != AppLifecycleState.resumed) return;
     _checkReturn(); // maybe just turned on
@@ -104,14 +126,55 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
     _away = false;
     Future.delayed(_afterReturning, () {
       if (!mounted || _away || _launching) return;
-      _ask();
-      if (_stage == _Stage.asking) HapticFeedback.lightImpact();
+      _settle();
     });
   }
 
-  void _ask() {
-    if (_stage != _Stage.paying && _stage != _Stage.opening) return;
-    setState(() => _stage = _Stage.asking);
+  bool get _open => switch (_stage) { _Stage.failed || _Stage.declined => false, _ => true };
+
+  /// What to show until you're back and it's known how it went.
+  void _rest() {
+    if (_open) setState(() => _stage = _seesPin && _p.app != null && !_pending ? _Stage.checking : _Stage.asking);
+  }
+
+  /// You're back: save the payment if the phone saw your PIN, or else ask.
+  Future<void> _settle() async {
+    if (_busy || !_open) return;
+    // Its receipt is being read, or is open on top: that decides, not the PIN.
+    if (_store!.receiptComing || !_showing) {
+      setState(() => _stage = _Stage.asking);
+      return _onStore();
+    }
+    _busy = true; // it's off the waiting list before it's on screen as saved
+    Txn? t;
+    try {
+      if (_seesPin) t = await _store!.settleByPin(_p);
+      // You're being asked now, so don't answer it yourself later on.
+      if (t == null) await _store!.askAbout(_p);
+    } finally {
+      _busy = false;
+    }
+    if (!mounted) return;
+    if (widget.onReply != null) {
+      if (_reply case final r?) _handBack((opened: true, filled: true, status: r.status, txn: t ?? r.txn));
+      return;
+    }
+    HapticFeedback.lightImpact();
+    if (t == null) {
+      setState(() => _stage = _Stage.asking);
+      _onStore(); // answered elsewhere in the meantime
+    } else if (_showing) {
+      Navigator.of(context).pushReplacement(DoneScreen.route(t, label: 'Paid with ${_p.via}'));
+    } else {
+      _onStore();
+    }
+  }
+
+  /// Tells the app that asked, once. The window closes after this.
+  void _handBack(Handoff h) {
+    if (_handedBack) return;
+    _handedBack = _busy = true;
+    widget.onReply!(h);
   }
 
   /// On top and not on its way out. A closing screen stays mounted for a
@@ -138,7 +201,7 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
       });
       return;
     }
-    _wasAway = false;
+    _wasAway = _left = _pending = false;
     // Changes as the app slides in. Later would be too late: this is the last
     // thing drawn, and so the first thing you see on coming back.
     setState(() {
@@ -146,8 +209,36 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
       _filled = widget.fills;
       _stage = _Stage.paying;
     });
-    final h = await widget.launch!(_p, inside: _inside);
+    Handoff h;
+    try {
+      h = await widget.launch!(_p, inside: _inside);
+    } catch (e) {
+      // Whatever went wrong here, the payment may have been made: ask.
+      debugPrint('launch failed: ${e.runtimeType}');
+      h = (opened: true, filled: widget.fills, status: null, txn: null);
+    }
     if (!mounted) return;
+    if (widget.onReply != null) {
+      await Future.delayed(_afterReturning);
+      // An answer before the app was ever in front: give it time to open.
+      for (var i = 0; i < 6 && mounted && h.opened && !_left; i++) {
+        await Future.delayed(const Duration(milliseconds: 500));
+      }
+      if (!mounted) return;
+      _launching = false;
+      if (!h.opened) {
+        await _store!.dropPending(_p);
+        if (!mounted) return;
+        toast(context, 'Couldn\'t open ${_p.via}. Pick another app.');
+        if (_showing) Navigator.pop(context);
+      } else if (_away) {
+        // Some apps answer the moment they open. Wait until you're back.
+        _reply = h;
+      } else {
+        _handBack(h);
+      }
+      return;
+    }
     if (h.status case UpiStatus.success || UpiStatus.failure || UpiStatus.cancelled) {
       await Future.delayed(_afterReturning);
       if (!mounted) return;
@@ -167,6 +258,7 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
       _byLink = h.status != null;
       _opened = h.opened;
       _filled = h.filled;
+      _pending = h.status == UpiStatus.submitted;
       _stage = switch (h.status) {
         UpiStatus.failure => _Stage.declined,
         UpiStatus.cancelled => _Stage.failed,
@@ -174,13 +266,19 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
       };
     });
     // It replied without a clear answer after you had left Karmify.
-    if (_wasAway) _ask();
+    if (!_wasAway || !_open) return;
+    if (_away) {
+      _rest();
+    } else {
+      setState(() => _stage = _Stage.asking);
+    }
   }
 
   /// A shared receipt can settle this payment while the screen is open.
   void _onStore() {
-    if (_busy || _launching || _stage == _Stage.failed || _stage == _Stage.declined) return;
-    if (_store!.isWaiting(_p)) return;
+    if (_busy || _launching || widget.onReply != null) return;
+    // Called a failure, but its receipt says otherwise and saved it.
+    if (_open ? _store!.isWaiting(_p) : !_started || _store!.savedLike(_p) == null) return;
     _busy = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -209,6 +307,15 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
     }
   }
 
+  /// Some apps report a failure for a payment that worked.
+  Future<void> _itDidGoThrough() async {
+    if (_busy) return;
+    _busy = true;
+    final nav = Navigator.of(context);
+    final t = await _store!.recordAnyway(_p);
+    if (_showing) nav.pushReplacement(DoneScreen.route(t, label: 'Split saved'));
+  }
+
   Future<void> _failed() async {
     if (_busy) return;
     setState(() {
@@ -225,13 +332,18 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
     final app = _p.via ?? 'your UPI app';
     final failed = _stage == _Stage.failed || _stage == _Stage.declined;
     final opening = _stage == _Stage.opening;
+    // Nothing to answer yet.
+    final quiet = opening || _stage == _Stage.checking || widget.onReply != null;
     final parsed = parseNote(_p.note, _p.amount);
     final owing = parsed.shares.where((s) => s.person != meKey).toList();
     final (title, hint) = switch (_stage) {
       _Stage.opening => ('Opening $app', 'Karmify stays open behind it and keeps your split ready.'),
+      _Stage.paying when widget.typeAmount => ('Waiting for your payment', 'Type ${inr(_p.amount)} in $app: this shop didn\'t fill in the amount.'),
       _Stage.paying when !_opened => ('Couldn\'t open $app', 'Open it yourself and paste the UPI ID, which is copied. Then come back here.'),
       _Stage.paying when _filled => ('Waiting for your payment', 'Finish paying in $app, then come back here.'),
       _Stage.paying => ('Waiting for your payment', 'Scan the QR again in $app, or paste the UPI ID, which is copied.'),
+      _Stage.checking => ('Checking your payment', 'This takes a second.'),
+      _Stage.asking when _pending => ('Did it go through?', '$app says the bank is still working on it. Leave it for later, or say how it went.'),
       _Stage.asking => ('Did it go through?', 'Check what $app showed you. It\'s saved once you confirm.'),
       _Stage.failed when !_started => ('Payment not started', 'You left before $app opened, so nothing was paid or saved.'),
       _Stage.failed => ('Payment didn\'t go through', 'Nothing was saved, and no one owes you for this.'),
@@ -242,7 +354,7 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
         ),
     };
 
-    return Scaffold(
+    final screen = Scaffold(
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
@@ -253,7 +365,7 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
                   child: ConstrainedBox(
                     constraints: BoxConstraints(minHeight: box.maxHeight),
                     child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      _Orbit(spinning: opening || _stage == _Stage.paying, failed: failed),
+                      _Orbit(spinning: opening || _stage == _Stage.paying || _stage == _Stage.checking, failed: failed),
                       const SizedBox(height: 28),
                       AnimatedSwitcher(
                         duration: const Duration(milliseconds: 300),
@@ -324,13 +436,14 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
                 ],
               ],
               Pill('Close', style: PillStyle.ghost, height: 58, expand: true, onTap: () => Navigator.pop(context)),
+              if (_started)
+                TextButton(onPressed: _itDidGoThrough, child: Text('It did go through', style: body(14, color: K.muted))),
             ] else
-              // Nothing to answer until the payment app has opened; the space is
-              // kept so the screen doesn't jump.
+              // The space is kept so the screen doesn't jump.
               IgnorePointer(
-                ignoring: opening,
+                ignoring: quiet,
                 child: AnimatedOpacity(
-                  opacity: opening ? 0 : 1,
+                  opacity: quiet ? 0 : 1,
                   duration: const Duration(milliseconds: 300),
                   child: Column(children: [
                     Pill('It went through', style: _stage == _Stage.asking ? PillStyle.lime : PillStyle.ghost, height: 58, expand: true, onTap: _wentThrough),
@@ -347,6 +460,16 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
           ]),
         ),
       ),
+    );
+    if (widget.onReply == null) return screen;
+    // The UPI app has the payment, so going back must not offer to pay it
+    // again. It ends the checkout, and Home asks how it went.
+    return PopScope(
+      canPop: opening || failed,
+      onPopInvokedWithResult: (left, _) {
+        if (!left) _handBack(_reply ?? (opened: true, filled: true, status: null, txn: null));
+      },
+      child: screen,
     );
   }
 }

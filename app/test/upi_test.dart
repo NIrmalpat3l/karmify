@@ -19,6 +19,11 @@ void main() {
       expect(parseUpiResponse('Status=FAILURE&responseCode=ZD', -1).status, UpiStatus.failure);
     });
 
+    test('success with an error code is not a success', () {
+      expect(parseUpiResponse('Status=SUCCESS&responseCode=ZM&txnId=T1', -1).status, UpiStatus.unknown);
+      expect(parseUpiResponse('Status=Success&responseCode=0&ApprovalRefNo=undefined&txnId=T1', -1).status, UpiStatus.success);
+      expect(parseUpiResponse('Status=Success&responseCode=0&ApprovalRefNo=undefined&txnId=T1', -1).reference, 'T1');
+    });
     test('an empty reply is never taken as cancelled', () {
       // What Google Pay sent after a payment that did go through.
       expect(parseUpiResponse(null, 0).status, UpiStatus.unknown);

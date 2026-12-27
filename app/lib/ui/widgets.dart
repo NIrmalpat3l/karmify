@@ -285,6 +285,7 @@ class TxnTile extends StatelessWidget {
       final via = t.via == null || t.via == from ? null : t.via;
       sub = [
         if (needsNote) 'Needs a note',
+        if (t.unsure) 'Not confirmed',
         if (t.isIncome && t.note != null) ?t.counterparty,
         ?who,
         ?shownFrom,

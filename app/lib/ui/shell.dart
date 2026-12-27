@@ -4,6 +4,7 @@ import '../platform/share_inbox.dart';
 import '../platform/upi.dart';
 import 'accounts_screen.dart';
 import 'activity_screen.dart';
+import 'done_screen.dart';
 import 'home_screen.dart';
 import 'pay_sheet.dart';
 import 'people_screen.dart';
@@ -21,38 +22,55 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   int _tab = 0;
-  bool _receiptComing = false;
   late final AppLifecycleListener _life;
 
   @override
   void initState() {
     super.initState();
-    _life = AppLifecycleListener(onResume: Upi.forgetApps);
+    _life = AppLifecycleListener(onResume: () {
+      Upi.forgetApps();
+      _catchUp();
+    });
     // After the first frame, so there's a screen to open the receipt on.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ShareInbox.listen(
         onReading: () {
           if (!mounted) return;
-          _receiptComing = true; // it answers for the payment
+          StoreScope.read(context).receiptComing = true; // it answers for the payment
           toast(context, 'Reading your receipt…');
         },
         onReceipt: (lines) {
-          if (mounted) handleSharedReceipt(context, lines);
+          if (mounted) takeReceipt(context, lines);
         },
       );
       _askAgain();
     });
   }
 
+  /// Payments made meanwhile through another app's checkout.
+  Future<void> _catchUp() async {
+    final store = StoreScope.read(context);
+    await store.refresh();
+    await store.readLateReplies();
+  }
+
   /// Android may close Karmify while you pay. If it did, pick up where you
   /// left off instead of only leaving a card on Home.
   void _askAgain() {
     // A shared receipt can also be what opened Karmify; let it arrive first.
-    Future.delayed(const Duration(milliseconds: 600), () {
-      if (!mounted || _receiptComing) return;
-      final p = StoreScope.read(context).waiting.firstOrNull;
-      if (p == null || DateTime.now().difference(p.startedAt).inMinutes >= 30) return;
-      if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.of(context).push(WaitingScreen.route(p));
+    Future.delayed(const Duration(milliseconds: 600), () async {
+      if (!mounted) return;
+      final store = StoreScope.read(context);
+      await store.readLateReplies();
+      if (!mounted || store.receiptComing) return;
+      final saved = await store.settleWaiting();
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+      bool recent(DateTime at) => DateTime.now().difference(at).inMinutes < 30;
+      if (saved.firstOrNull case final t? when recent(t.at)) {
+        Navigator.of(context).push(DoneScreen.route(t, label: 'Paid with ${t.via}'));
+      } else if (store.waiting.firstOrNull case final p? when recent(p.startedAt)) {
+        Navigator.of(context).push(WaitingScreen.route(p));
+      }
     });
   }
 

@@ -5,6 +5,7 @@ import '../core/receipt_parser.dart';
 import '../data/models.dart';
 import 'accounts_screen.dart';
 import 'pay_sheet.dart';
+import 'theme.dart';
 import 'widgets.dart';
 
 final _utr = RegExp(r'^\d{12}$');
@@ -26,6 +27,44 @@ PendingPayment? waitingFor(Receipt r, List<PendingPayment> waiting, DateTime now
   return fit.firstOrNull;
 }
 
+/// The saved payment [r] is the receipt of, if you already have it.
+Txn? savedFor(Receipt r, List<Txn> txns, DateTime now) {
+  bool same(String? a, String? b) => a != null && b != null && a.trim().toLowerCase() == b.trim().toLowerCase();
+  if (r.reference != null) {
+    final exact = txns.where((t) => t.reference == r.reference).firstOrNull;
+    if (exact != null) return exact;
+  }
+  // Without a reference to compare, go by amount, time and who was paid. Some
+  // apps' replies give their own reference, not the UPI one.
+  final open = [
+    for (final t in txns)
+      if (t.isPayment && t.via != null && (r.reference == null || !_utr.hasMatch(t.reference ?? '')) && r.matchesAmount(t.amount)) t,
+  ];
+  if (r.at case final at?) {
+    final named = open
+        .where((t) => t.at.difference(at).inMinutes.abs() <= 30 && (same(t.vpa, r.vpa) || same(t.counterparty, r.payee)))
+        .firstOrNull;
+    if (named != null) return named;
+  }
+  // Saved from your PIN, so its receipt is still to come: match it like a
+  // payment that's waiting, even if the shop's name differs from its QR.
+  final byPin = [for (final t in open) if (t.byPin) t];
+  final p = waitingFor(r, [for (final t in byPin) PendingPayment(t.amount, t.note ?? '', t.counterparty ?? '', t.vpa ?? '', t.at)], now);
+  return p == null ? null : byPin.firstWhere((t) => t.at == p.startedAt);
+}
+
+/// Handles a receipt, and holds back saving from the PIN until it's done.
+Future<void> takeReceipt(BuildContext context, List<ReceiptLine> lines) async {
+  final store = StoreScope.read(context);
+  store.receiptComing = true;
+  try {
+    await store.refresh(); // another window may have saved the payment
+    if (context.mounted) await handleSharedReceipt(context, lines);
+  } finally {
+    store.receiptComing = false;
+  }
+}
+
 /// Decides what to do with a receipt shared to Karmify: open it ready to
 /// split, or say why there's nothing to save.
 Future<void> handleSharedReceipt(BuildContext context, List<ReceiptLine> lines) async {
@@ -36,28 +75,17 @@ Future<void> handleSharedReceipt(BuildContext context, List<ReceiptLine> lines) 
     return;
   }
 
-  Txn? saved;
-  if (r.reference != null) {
-    for (final t in store.txns) {
-      if (t.reference == r.reference) saved = t;
-    }
-  }
-  // One you already confirmed on Home has no reference to compare, so go by
-  // amount, time and who was paid.
-  if (saved == null && r.at != null) {
-    bool same(String? a, String? b) => a != null && b != null && a.toLowerCase() == b.toLowerCase();
-    saved = store.txns
-        .where((t) =>
-            t.isPayment &&
-            t.via != null &&
-            // Some apps' replies give their own reference, not the UPI one.
-            (r.reference == null || !_utr.hasMatch(t.reference ?? '')) &&
-            r.matchesAmount(t.amount) &&
-            t.at.difference(r.at!).inMinutes.abs() <= 30 &&
-            (same(t.vpa, r.vpa) || same(t.counterparty, r.payee)))
-        .firstOrNull;
-  }
+  final saved = savedFor(r, store.txns, DateTime.now());
   if (saved != null) {
+    if (r.status == ReceiptStatus.failed) {
+      if (await _removeFailed(context, saved)) {
+        await store.deleteTxn(saved);
+        if (context.mounted) toast(context, 'Removed. No one owes you for it.', ms: 5000);
+      }
+      return;
+    }
+    if (r.status == ReceiptStatus.paid) await store.confirm(saved, source: 'receipt', reference: r.reference);
+    if (!context.mounted) return;
     toast(context, 'You already saved this payment', ms: 5000);
     openTxn(context, saved);
     return;
@@ -79,3 +107,18 @@ Future<void> handleSharedReceipt(BuildContext context, List<ReceiptLine> lines) 
       await PaySheet.open(context, PaySheet.receipt(r, pending: waiting));
   }
 }
+
+Future<bool> _removeFailed(BuildContext context, Txn t) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('This payment failed', style: display(20, weight: FontWeight.w700)),
+        content: Text('You have ${inr(t.amount)} to ${t.party} saved, from ${clock(t.at)}. Remove it, so no one owes you for it?',
+            style: body(14, color: K.muted, height: 1.4)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text('Keep it', style: body(14, color: K.muted))),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: Text('Remove', style: body(14, weight: FontWeight.w700, color: K.coral))),
+        ],
+      ),
+    ) ??
+    false;
