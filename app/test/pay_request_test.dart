@@ -100,6 +100,18 @@ void main() {
     expect(store.waiting, isEmpty);
   });
 
+  testWidgets('opens at the top, with the amount in view', (tester) async {
+    await open(tester);
+    tester.view.physicalSize = const Size(1080, 1800); // too short to fit it all
+    await settle(tester);
+    final page = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+    expect(page.maxScrollExtent, greaterThan(0));
+    expect(page.pixels, 0);
+    await tester.enterText(find.byType(TextField).at(1), 'uber to the station'); // guesses another category
+    await settle(tester);
+    expect(page.pixels, lessThan(1)); // only the categories moved
+  });
+
   testWidgets('a declined payment saves nothing and still goes back', (tester) async {
     await open(tester);
     answer = () => {'resultCode': -1, 'raw': 'Status=FAILURE&responseCode=U30'};

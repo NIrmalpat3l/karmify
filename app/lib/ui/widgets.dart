@@ -397,3 +397,12 @@ void toast(BuildContext context, String msg, {int ms = 2400}) {
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(msg), duration: Duration(milliseconds: ms)));
 }
+
+/// Scrolls the row that [c] is in until it shows, and nothing else.
+/// Scrollable.ensureVisible would move the whole page along with it.
+void showInRow(BuildContext c, {required double alignment}) => Scrollable.of(c).position.ensureVisible(
+      c.findRenderObject()!,
+      alignment: alignment,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    );

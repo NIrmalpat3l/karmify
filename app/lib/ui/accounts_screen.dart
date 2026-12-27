@@ -374,7 +374,7 @@ class _AccountPickerState extends State<AccountPicker> {
     // Bring the chosen card into view when it isn't the first one.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final c = _selectedKey.currentContext;
-      if (c != null) Scrollable.ensureVisible(c, alignment: .5, duration: const Duration(milliseconds: 300));
+      if (c != null) showInRow(c, alignment: .5);
     });
   }
 

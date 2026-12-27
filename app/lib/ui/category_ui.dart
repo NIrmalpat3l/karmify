@@ -49,7 +49,7 @@ class _CategoryPickerState extends State<CategoryPicker> {
   /// Keep the chosen category in view when a guess changes it.
   void _reveal() => WidgetsBinding.instance.addPostFrameCallback((_) {
         final c = _keys[widget.selected]?.currentContext;
-        if (c != null) Scrollable.ensureVisible(c, alignment: .3, duration: const Duration(milliseconds: 300), curve: Curves.easeOutCubic);
+        if (c != null) showInRow(c, alignment: .3);
       });
 
   @override
