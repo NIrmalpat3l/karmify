@@ -209,6 +209,14 @@ void main() {
     expect((store.txns.length, store.people.length), (0, 0));
   });
 
+  test('"use all" only accepts suggestions you could see', () async {
+    final imp = await store.review(hdfc([(1, -450, upi('SHARMA DHABA', 1, 'DINNER RAHUL AMIT')), (4, -320, upi('SHARMA DHABA', 2, 'LUNCH ME RAHUL')), (6, -60, upi('CANTEEN', 3))]), fresh);
+    expect([for (final q in imp.questions) q.first.payee], ['Sharma Dhaba', 'Canteen', 'Sharma Dhaba'], reason: 'the one with a suggestion first');
+    expect(imp.suggested, 1);
+    imp.acceptSuggestions();
+    expect((imp.questions.first.first.text.note, imp.suggested), ('DINNER RAHUL AMIT', 1), reason: 'new, so it waits for you');
+  });
+
   test('changing an answer changes what it learned', () async {
     final imp = await store.review(hdfc([(1, -100, upi('CAFE', 1)), (2, -100, upi('CAFE', 2))]), fresh);
     imp.split(imp.questions.single);

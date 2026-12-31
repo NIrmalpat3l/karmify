@@ -247,7 +247,8 @@ class StatementImport extends ChangeNotifier {
 
   List<ImportItem> at(Place p) => [for (final i in items) if (i.place == p) i];
 
-  /// Payments to ask about, together per payee, newest first.
+  /// Payments to ask about, together per payee: those with a suggestion first,
+  /// then the newest.
   List<List<ImportItem>> get questions => _questions ??= _group();
   List<List<ImportItem>>? _questions;
 
@@ -263,7 +264,7 @@ class StatementImport extends ChangeNotifier {
       final g = _apart.contains(i) ? null : out.where((g) => !_apart.contains(g.first) && _together(g.first, i)).firstOrNull;
       g == null ? out.add([i]) : g.add(i);
     }
-    return out;
+    return [for (final g in out) if (g.first.guess != null) g, for (final g in out) if (g.first.guess == null) g];
   }
 
   final _apart = <ImportItem>{};
@@ -327,9 +328,11 @@ class StatementImport extends ChangeNotifier {
     if (!guesser.people.any((k) => k.key == p.key)) guesser.people.add((key: p.key, name: p.name, vpa: p.vpa));
   }
 
+  /// Accepts the suggestions as they're shown now. Each answer can bring up new
+  /// ones for the rest, and nobody has seen those yet.
   void acceptSuggestions() {
-    for (final q in [...questions]) {
-      if (q.first.guess case final g?) answer(q, g.people, about: g.about, category: g.category);
+    for (final (q, g) in [for (final q in questions) (q, q.first.guess)]) {
+      if (g != null) answer(q, g.people, about: g.about, category: g.category);
     }
   }
 
