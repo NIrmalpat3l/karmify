@@ -22,7 +22,7 @@ typedef Title = ({TitleKind kind, double left, double right});
 
 /// Which way each line went, and whether that's certain.
 class Directions {
-  const Directions(this.newestFirst, this.out, this.sure, this.checked, this.balances);
+  const Directions(this.newestFirst, this.out, this.sure, this.checked, this.balances, {this.owing = false});
   final bool newestFirst;
   final List<bool?> out; // null: nothing on the page says
   final List<bool> sure;
@@ -31,6 +31,7 @@ class Directions {
   /// there's nothing to check against.
   final List<bool?> checked;
   final List<Paise?> balances; // with their signs
+  final bool owing; // the balance is what you owe: it goes up when you spend
 }
 
 /// Works out money in and money out from all the clues together. Banks and apps
@@ -150,7 +151,7 @@ Directions workOutDirections(List<Clue> rows, {List<Title> titles = const [], bo
     out.add(answer);
     sure.add(answer != null && (strong.isEmpty ? signs[i] != null || words[i] != null : strong.every((s) => s == answer)));
   }
-  return Directions(newestFirst, out, sure, checked, balance);
+  return Directions(newestFirst, out, sure, checked, balance, owing: turned);
 }
 
 /// Which way a payment went, if its text says so.

@@ -283,11 +283,12 @@ Statement _read(List<_Line> lines, _Rules rules) {
   final used = {for (final e in more.values) ...e};
   final printed = {for (final (i, l) in lines.indexed) if (!used.contains(i)) for (final p in _allMoney(l)) p.abs()};
   final spent = out.where((r) => r.debit).fold<int>(0, (a, r) => a + r.amount), got = out.where((r) => !r.debit).fold<int>(0, (a, r) => a + r.amount);
-  final all = lines.map((l) => l.text).join('\n').toLowerCase();
+  final outside = [for (final (i, l) in lines.indexed) if (!used.contains(i)) l.text].join('\n').toLowerCase();
   return Statement(
     bank: app ? _bankOf(out, _paidFrom(out)) : _bank(lines.sublist(0, first)) ?? _bank(lines),
     last4: app ? _paidFrom(out) : _last4(lines.sublist(0, first)) ?? _last4(lines),
-    card: !app && (owes || (head?.balance == null && !balances && all.contains('credit card'))),
+    // With a running balance, that says what kind of account it is.
+    card: !app && (balances ? way.owing : owes || outside.contains('credit card statement')),
     rows: out,
     closingSeen: out.isNotEmpty && out.last.balance != null && closing.contains(out.last.balance),
     unread: unread,

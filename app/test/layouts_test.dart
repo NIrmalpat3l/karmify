@@ -61,6 +61,21 @@ Statement make(void Function(Page p) head, void Function(Page p, Line l) row, {b
 }
 
 void main() {
+  test('a savings account that mentions credit cards is not one', () {
+    Statement of(bool balance, List<String> title) => make((p) {
+          p..at(30, 'Date')..at(100, 'Particulars')..at(300, 'Debit')..at(390, 'Credit');
+          if (balance) p.at(480, 'Balance');
+        }, (p, l) {
+          p..at(30, '${l.day}/12/2026')..at(100, '${l.text} CREDIT CARD')..at(l.amount < 0 ? 340 : 430, money(l.amount), right: true);
+          if (balance) p.at(530, money(l.balance), right: true);
+        }, title: title);
+    expect(of(true, ['SOME BANK', 'Credit card outstanding 1,200.00']).card, isFalse);
+    expect(of(true, ['SOME BANK', 'Credit card outstanding 1,200.00']).addsUp, isTrue);
+    expect(of(false, ['SOME BANK', 'Savings account', 'Get a credit card today']).card, isFalse);
+    expect(of(false, ['SOME BANK']).card, isFalse);
+    expect(of(false, ['SOME BANK Credit Card Statement']).card, isTrue);
+  });
+
   final all = <String, Statement Function()>{
     'titles left, numbers right, no balance': () => make((p) {
           p..at(30, 'Date')..at(100, 'Particulars')..at(330, 'Debit')..at(430, 'Credit');
