@@ -204,8 +204,8 @@ class StatementImport extends ChangeNotifier {
   /// import made it.
   bool canTurn(ImportItem i) {
     final id = _imported['${_homeOf(i)}|${i.key}'];
-    if (id == null) return i.match == null;
-    final t = _txns.where((t) => t.id == id).firstOrNull;
+    if (id == null && i.match == null) return true;
+    final t = id == null ? i.match : _txns.where((t) => t.id == id).firstOrNull;
     return t != null && t.source == 'statement' && !t.isTransfer;
   }
 

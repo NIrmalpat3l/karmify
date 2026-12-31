@@ -1,9 +1,9 @@
 """Makes the PDFs used by statement_test.dart. All names, numbers and payments
 are made up. The layouts copy how the banks place their columns.
 
-    pip install pymupdf && python make.py
+    pip install pymupdf && python make.py [the ones to make, or all]
 """
-import fitz, os, random
+import fitz, os, random, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 FONT = 'helv'
 
@@ -192,7 +192,39 @@ def axis_newest_first():
         d.at(30, f'{day}-12-2026'); d.at(100, t); d.at(xs['dr'] if amt < 0 else xs['cr'], money(amt), True); d.at(xs['bal'], money(b), True); d.y += 13
     d.save('axis_newest_first.pdf')
 
+def titles_left():
+    """Titles on the left of each column, amounts on the right, no balance and
+    nothing else that says which way the money went."""
+    d = Doc(); d.at(30, 'SOME CO-OPERATIVE BANK', y=50); d.at(30, 'Account No : 50100123454321', y=62); d.y = 100
+    for x, t in [(30, 'Date'), (100, 'Particulars'), (330, 'Debit'), (440, 'Credit')]: d.at(x, t)
+    d.y += 16
+    for day, t, ref, amt in HDFC:
+        for k, l in enumerate(wrap(t, 200, 8)):
+            if k == 0: d.at(30, day); d.at(432 if amt < 0 else 550, money(amt), True)
+            d.at(100, l); d.y += 11
+        d.y += 4
+    d.save('titles_left.pdf')
+
+def upi_app(name='upi_app.pdf', rupee='Rs.', font=None):
+    """The way UPI apps print it: no running balance, no year, a note column."""
+    d = Doc(); d.at(30, 'UPI Statement for', y=40); d.at(30, "1 DEC'26 - 31 DEC'26", y=52); d.y = 90
+    for x, t in [(30, 'Date & Time'), (100, 'Transaction Details'), (290, 'Notes & Tags'), (410, 'Your Account'), (530, 'Amount')]: d.at(x, t)
+    d.y += 22
+    for day, time, who, vpa, ref, tag, note, acc, amt in [
+        ('24 Dec', '7:12 pm', 'Paid to Sharma Dhaba', 'sharmadhaba22@okaxis', '635812360001', '# Food', 'dinner rahul amit', 'HDFC Bank - 4321', -450),
+        ('12 Dec', '1:02 PM', 'Received from Rahul Kumar', 'rahul.k@okicici', '634612360002', '# Money Received', '', 'HDFC Bank - 4321', 500),
+        ('9 Dec', '10:20 am', 'Paid to Hostel Canteen', 'paytmqr2810@paytm', '634312360004', '# Food', '', 'SBI - 0917', -60),
+        ('3 Dec', '9:40 AM', 'Money sent to Priya S', 'priya.s@okaxis', '633712360003', '# Transfers', 'auto', 'SBI - 0917', -1960)]:
+        d.at(30, day); d.at(100, who); d.at(290, 'Tag:'); d.at(410, acc); d.at(570, f"{'-' if amt < 0 else '+'} {rupee}{abs(amt):,}", True); d.y += 11
+        d.at(30, time); d.at(100, 'UPI ID: ' + vpa + ' on'); d.at(290, tag); d.y += 11
+        d.at(100, 'UPI Ref No: ' + ref)
+        if note: d.at(290, 'Note: ' + note)
+        d.y += 22
+    d.at(30, 'For any queries, contact us'); d.save(name)
+
 def picture():
     d = fitz.open(); d.new_page().draw_rect((50, 50, 200, 200), fill=(.5, .5, .5)); d.save(os.path.join(HERE, 'scan.pdf'))
 
-for f in (hdfc_b, hdfc_a, sbi_email, sbi_yono, hdfc_card, sbi_card, axis_newest_first, picture): f()
+ALL = (hdfc_b, hdfc_a, sbi_email, sbi_yono, hdfc_card, sbi_card, axis_newest_first, titles_left, upi_app, picture)
+for f in ALL:
+    if len(sys.argv) < 2 or f.__name__ in sys.argv[1:]: f()

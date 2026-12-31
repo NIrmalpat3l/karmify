@@ -372,7 +372,9 @@ List<_Line> _lines(List<Word> words) {
     var line = <Word>[];
     double top = 0, bottom = 0;
     for (final w in list) {
-      if (line.isNotEmpty && w.middle < bottom - (bottom - top) * .25) {
+      // "pm" sits lower than the "07:33" before it, but shares most of its height.
+      final shared = min(bottom, w.bottom) - max(top, w.top);
+      if (line.isNotEmpty && (w.middle < bottom - (bottom - top) * .25 || shared > min(bottom - top, w.bottom - w.top) * .5)) {
         line.add(w);
         // A tall word, such as a logo, mustn't swallow the lines around it.
         if (w.bottom - w.top < (bottom - top) * 1.6) (top, bottom) = (min(top, w.top), max(bottom, w.bottom));

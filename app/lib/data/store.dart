@@ -97,6 +97,25 @@ class Store extends ChangeNotifier {
     return null;
   }
 
+  /// The account that already has most of [s]'s lines from an earlier import,
+  /// for statements that don't print an account number.
+  Account? accountWith(Statement s) {
+    final saved = <String, Set<int>>{};
+    String key(DateTime d, Paise amount, String text) => '${d.year}-${d.month}-${d.day}|$amount|$text';
+    for (final t in txns) {
+      if (t.narration != null && t.accountId != null) (saved[key(t.at, t.amount, t.narration!)] ??= {}).add(t.accountId!);
+    }
+    final n = <int, int>{};
+    for (final r in s.rows) {
+      for (final a in saved[key(r.date, r.amount, r.narration)] ?? const <int>{}) {
+        n[a] = (n[a] ?? 0) + 1;
+      }
+    }
+    if (n.isEmpty) return null;
+    final most = n.entries.reduce((a, b) => b.value > a.value ? b : a);
+    return most.value * 2 < s.rows.length ? null : activeAccounts.where((a) => a.id == most.key).firstOrNull;
+  }
+
   Map<int, Paise> get accountBalance => accountBalances(accounts, txns);
 
   /// Everything you have, minus what's due on credit cards.

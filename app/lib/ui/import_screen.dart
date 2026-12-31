@@ -151,10 +151,12 @@ class _ImportScreenState extends State<ImportScreen> {
 
   // ---------- which account ----------
 
-  /// The account the statement belongs to: the one with its last 4 digits, or
-  /// the one bank account you added without any. Otherwise a new one.
+  /// The account the statement belongs to: the one with its last 4 digits, the
+  /// one it was saved in before, or the one bank account you added without any
+  /// digits. Otherwise a new one.
   static Account _accountFor(Statement s, Store store) {
     if (store.accountEnding(s.last4) case final a?) return a;
+    if (store.accountWith(s) case final a?) return a;
     final kind = s.card ? AccountKind.card : AccountKind.bank;
     final word = (s.bank ?? '').split(' ').first.toLowerCase();
     final like = [

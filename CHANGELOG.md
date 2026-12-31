@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.1: Money out is money out
+
+- **Fixed: some statements had money out counted as money in.** It happened when a
+  bank lines up its titles and amounts differently, or prints no running balance.
+  Karmify now weighs everything the page says: the balance, the columns, plus and
+  minus signs, Dr/Cr, and words like "Paid to".
+- **Already imported one of those?** Import the same PDF again. Karmify finds the
+  payments saved the wrong way round and puts them right, without adding any twice.
+- **Google Pay, PhonePe and Paytm statements** can be imported too. Each payment
+  goes to the account it was made from, and Paytm's include the note you typed.
+- **When a statement doesn't say which way the money went, Karmify tells you.** Turn
+  one line around, or swap them all.
+- The same payment in your bank's statement and in the app's is saved once.
+
 ## 0.8.0: Import your bank statement
 
 - **Import a statement PDF** from your bank or credit card: from Home, from

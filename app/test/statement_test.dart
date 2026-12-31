@@ -78,6 +78,23 @@ void main() {
     expect(texts(s).first.note, 'chai rahul');
   });
 
+  test('titles on the left, amounts on the right, no balance', () async {
+    final s = await read('titles_left');
+    expect(amounts(s), hdfc);
+    expect((s.unsure, s.unread, s.addsUp, s.last4), (0, 0, false, '4321'));
+  });
+
+  test('a UPI app, with your notes and two accounts', () async {
+    final s = await read('upi_app');
+    expect(amounts(s), [-196000, -6000, 50000, -45000]);
+    expect((s.app, s.unsure, s.unread), (true, 0, 0));
+    final t = texts(s);
+    expect([for (final n in t) n.payee], ['Priya S', 'Hostel Canteen', 'Rahul Kumar', 'Sharma Dhaba']);
+    expect([for (final n in t) n.account], ['0917', '0917', '4321', '4321']);
+    expect((t.last.note, t.last.vpa, t.last.reference), ('dinner rahul amit', 'sharmadhaba22@okaxis', '635812360001'));
+    expect(s.rows.last.at, DateTime(2026, 12, 24, 19, 12));
+  });
+
   test('a scan has no text', () async {
     expect(await readPdfWords('test/statements/scan.pdf'), isEmpty);
     expect(readStatement(const []).rows, isEmpty);

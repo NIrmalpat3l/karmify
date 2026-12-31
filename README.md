@@ -71,8 +71,8 @@ else, tap **Add payment** on Home. Pick a place you've paid before and Karmify
 fills in how you usually split there.
 
 **5. Or bring in the whole month.** Tap **Import statement** on Home and choose the
-PDF statement from your bank or credit card (or share the PDF to Karmify). It
-reads every payment and works out who each one was for:
+PDF statement from your bank, credit card, Google Pay, PhonePe or Paytm (or share
+the PDF to Karmify). It reads every payment and works out who each one was for:
 - Names you typed in the UPI note: "dinner rahul amit" is split three ways. Names
   it doesn't know yet, like in "pizza me priya", are offered with one tap.
 - What you chose for the same shop before. After the same answer twice, it's
@@ -123,8 +123,9 @@ used while the scanner is open, and nothing it sees is saved.
 - Payments made outside Karmify aren't picked up on their own; import your
   statement, share the receipt or tap **Add payment**.
 - Statement layouts tested so far, with made-up statements: HDFC (NetBanking and
-  email), SBI (YONO and email), Axis, and HDFC and SBI credit cards. Other banks
-  often work too. Scanned statements don't.
+  email), SBI (YONO and email), Axis, HDFC and SBI credit cards, Google Pay,
+  PhonePe and Paytm. Other banks often work too. If a statement doesn't say
+  whether money went out or came in, Karmify asks. Scanned statements don't work.
 - Android only. iOS doesn't let apps hand payments to other UPI apps this way.
 
 ## Build it yourself

@@ -15,6 +15,7 @@ import 'package:karmify/ui/theme.dart';
 import 'package:karmify/ui/widgets.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'layouts_test.dart' as made;
 import 'statements/pdfium.dart';
 
 void main() {
@@ -164,6 +165,47 @@ void main() {
     // "stranger" isn't anyone you know, so that part is dropped.
     expect(find.textContaining('AI guess'), findsNothing);
     await t.scrollUntilVisible(find.textContaining('pizza night'), 200, scrollable: find.byType(Scrollable).first);
+  });
+
+  testWidgets('swapping money in and out, and putting saved ones right', (t) async {
+    // As it was read before: all of it money in.
+    List<Word> page(bool flip) {
+      final p = made.Page()..at(30, 'SOME BANK')..next(30)..at(30, 'Date')..at(100, 'Particulars')..at(300, flip ? 'Credit' : 'Debit')..at(420, flip ? 'Debit' : 'Credit')..next();
+      for (final (d, n, a) in [('01', 'SHARMA DHABA', '450.00'), ('02', 'CANTEEN', '60.00')]) {
+        p..at(30, '$d/12/2026')..at(100, 'POS $n')..at(330, a, right: true)..next();
+      }
+      return p.words;
+    }
+
+    final hdfc = words;
+    addTearDown(() => words = hdfc);
+    words = page(true);
+    await show(t);
+    expect(find.text('2 lines read'), findsOneWidget);
+    expect(find.textContaining('₹0 out, ₹510 in'), findsOneWidget);
+    await t.tap(find.text('Save 2 payments'));
+    await settle(t);
+    expect(store.txns.every((x) => x.isIncome), isTrue);
+    await t.tap(find.byIcon(Icons.close_rounded));
+    await settle(t);
+
+    words = page(false);
+    await t.pumpWidget(const SizedBox());
+    await show(t);
+    expect(find.textContaining('2 payments were saved the wrong way round'), findsOneWidget);
+    expect(find.textContaining('was saved as money in'), findsWidgets);
+    // There and back again.
+    await t.tap(find.text('Swap all in and out'));
+    await settle(t);
+    expect(find.text('Update 2 payments'), findsOneWidget);
+    await t.tap(find.text('Swap all in and out'));
+    await settle(t);
+    await t.tap(find.text('Fix 2 payments'));
+    await settle(t);
+    expect(find.textContaining('2 payments put right'), findsOneWidget);
+    expect(store.txns.length, 2);
+    expect(store.txns.every((x) => x.isPayment), isTrue);
+    await t.pump(const Duration(seconds: 5));
   });
 
   testWidgets('fits a small phone with large text', (t) async {
