@@ -92,13 +92,27 @@ class AppDb {
 
   Future<void> addEntry(Entry e) => _db.insert('entries', e.toRow()..remove('id'));
 
-  /// Replaces all split entries of one transaction in a single step.
-  Future<void> replaceSplits(int txnId, List<Entry> entries) => _db.transaction((tx) async {
-        await tx.delete('entries', where: 'txn_id = ? AND kind = ?', whereArgs: [txnId, 'split']);
+  /// Saves [t] and its new splits in a single step. False if it's gone, so no
+  /// one is left owing for a payment that no longer exists.
+  Future<bool> retag(Txn t, List<Entry> entries) => _db.transaction((tx) async {
+        if (await tx.update('txns', t.toRow()..remove('id'), where: 'id = ?', whereArgs: [t.id]) == 0) return false;
+        await tx.delete('entries', where: 'txn_id = ? AND kind = ?', whereArgs: [t.id, 'split']);
         for (final e in entries) {
           await tx.insert('entries', e.toRow()..remove('id'));
         }
+        return true;
       });
+
+  /// Adds a payment together with its splits.
+  Future<int> insertPayment(Txn t, List<Entry> Function(int id) splits) => _db.transaction((tx) => _insertPayment(tx, t, splits));
+
+  static Future<int> _insertPayment(Transaction tx, Txn t, List<Entry> Function(int id) splits) async {
+    final id = await tx.insert('txns', t.toRow()..remove('id'));
+    for (final e in splits(id)) {
+      await tx.insert('entries', e.toRow()..remove('id'));
+    }
+    return id;
+  }
 
   Future<String?> meta(String k) async {
     final r = await _db.query('meta', where: 'k = ?', whereArgs: [k]);
@@ -137,11 +151,7 @@ class AppDb {
         } else {
           await tx.update('meta', {'v': taken.left}, where: 'k = ?', whereArgs: ['pending']);
         }
-        final id = await tx.insert('txns', t.toRow()..remove('id'));
-        for (final e in splits(id)) {
-          await tx.insert('entries', e.toRow()..remove('id'));
-        }
-        return (id: id, waiting: taken.left);
+        return (id: await _insertPayment(tx, t, splits), waiting: taken.left);
       });
 
   Future<void> wipe() => _db.transaction((tx) async {

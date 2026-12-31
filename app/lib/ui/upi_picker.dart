@@ -81,7 +81,7 @@ class UpiPicker extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             toPerson
-                ? 'GPay opens filled in, up to ₹2,000. In other apps, scan the QR again or paste the UPI ID, which Karmify copies for you.'
+                ? 'GPay opens with a QR, up to ₹2,000. Other apps open with your UPI ID copied so you can complete the payment there.'
                 : 'You confirm with your UPI PIN in that app, then come back $backTo.',
             style: body(12, color: K.muted, height: 1.4),
           ),

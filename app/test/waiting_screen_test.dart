@@ -307,7 +307,8 @@ void main() {
     await tester.tap(find.text('It failed'));
     await tester.tap(find.text('It failed'), warnIfMissed: false); // double tap
     await settle(tester);
-    expect(find.text('home'), findsOneWidget);
+    expect(find.text('Payment didn\'t go through'), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
     expect(store.txns, isEmpty);
     expect(store.balances['rahul'], 0);
   });

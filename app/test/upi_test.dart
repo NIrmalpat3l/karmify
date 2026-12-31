@@ -74,6 +74,36 @@ void main() {
     }
   });
 
+  group('payment handoff', () {
+    const gpay = UpiApp('com.google.android.apps.nbu.paisa.user', 'GPay', null);
+    const other = UpiApp('com.example.upi', 'Other UPI app', null);
+
+    test('person payments never use a UPI link, even when another app is picked', () {
+      expect(Upi.shouldUsePaymentLink(app: other, amount: 5050, toPerson: true), false);
+    });
+
+    test('a bank-account QR without merchant fields uses the P2P handoff', () {
+      final qr = parseUpiQr('upi://pay?aid=upi&pa=person@okaxis&pn=Someone')!;
+      expect(qr.merchant, false);
+      expect(Upi.shouldUsePaymentLink(app: other, amount: 5050, toPerson: !qr.merchant, qr: qr), false);
+    });
+
+    test('Google Pay uses a QR for supported merchant codes, otherwise a link', () {
+      expect(Upi.shouldUsePaymentLink(
+        app: gpay,
+        amount: 5050,
+        toPerson: false,
+        qr: const UpiQr('shop@ybl', 'Shop', null, true, mcc: '7407'),
+      ), false);
+      expect(Upi.shouldUsePaymentLink(
+        app: gpay,
+        amount: 5050,
+        toPerson: false,
+        qr: const UpiQr('shop@ybl', 'Shop', null, true, mcc: '5812'),
+      ), true);
+    });
+  });
+
   group('payment link', () {
     test('typed UPI ID: plain P2P form, no transaction reference', () {
       final u = Upi.payUri(vpa: 'rahul@okhdfc', name: 'Rahul K', amount: 5050, note: 'chai');

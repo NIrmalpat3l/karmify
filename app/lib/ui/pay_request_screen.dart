@@ -17,7 +17,7 @@ class PayRequestScreen extends StatefulWidget {
       say: saved != null
           ? (saved.unsure ? 'Saved in Karmify, not confirmed' : 'Saved in Karmify')
           : switch (status) {
-              UpiStatus.failure || UpiStatus.cancelled => null,
+              UpiStatus.success || UpiStatus.failure || UpiStatus.cancelled => null,
               _ => 'Karmify will ask if it went through',
             });
 
@@ -44,9 +44,8 @@ class _PayRequestScreenState extends State<PayRequestScreen> {
     await store.readLateReplies();
     final p = store.waiting.where((p) => p.link == request.link).firstOrNull;
     if (p == null) return Upi.finishRequest(); // Karmify already dealt with it
-    final t = await store.settleByPin(p);
-    if (t == null) await store.askAbout(p);
-    await PayRequestScreen.finish(saved: t);
+    // If that can't tell, Karmify looks again, or asks, when you open it.
+    await PayRequestScreen.finish(saved: await store.settleByPin(p));
   }
 
   @override

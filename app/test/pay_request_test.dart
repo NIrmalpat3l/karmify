@@ -216,9 +216,12 @@ void main() {
     testWidgets('it uses the answer that came meanwhile, not the PIN', (tester) async {
       await open(tester, restored: true, leaves: false, before: (s) async {
         answer = () => {'resultCode': 0, 'raw': null};
-        await begin(s);
+        final payment = started();
+        await s.startUpiPayment(payment, app: const UpiApp('test.superapp', 'Super', null), request: link);
         pinSeen = true;
-        lateAnswers = [{'link': link, 'resultCode': -1, 'raw': 'Status=FAILURE&responseCode=U30'}];
+        lateAnswers = [
+          {'id': payment.startedAt.millisecondsSinceEpoch, 'link': link, 'resultCode': -1, 'raw': 'Status=FAILURE&responseCode=U30'}
+        ];
       });
       expect(of('finishRequest').length, 1);
       expect(store.txns, isEmpty);

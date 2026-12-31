@@ -10,13 +10,16 @@ import 'widgets.dart';
 /// Shown after a split is saved: who now owes you what. If it was saved from
 /// your UPI PIN alone, this is also where you can say it failed.
 class DoneScreen extends StatefulWidget {
-  const DoneScreen({super.key, required this.txn, required this.label});
+  const DoneScreen({super.key, required this.txn, required this.label, this.retry});
   final Txn txn;
   final String label;
 
-  static Route<void> route(Txn t, {required String label}) => PageRouteBuilder(
+  /// Where "It failed" leads, to try the payment again. Home when null.
+  final Route<void> Function()? retry;
+
+  static Route<void> route(Txn t, {required String label, Route<void> Function()? retry}) => PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 300),
-        pageBuilder: (_, __, ___) => DoneScreen(txn: t, label: label),
+        pageBuilder: (_, __, ___) => DoneScreen(txn: t, label: label, retry: retry),
         transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
       );
 
@@ -29,11 +32,24 @@ class _DoneScreenState extends State<DoneScreen> with SingleTickerProviderStateM
 
   late Store _store;
   bool _failed = false;
+  bool _found = false;
+
+  /// As it is now: its receipt or the app may still confirm it.
+  Txn get _txn => _store.txns.where((t) => t.id == widget.txn.id).firstOrNull ?? widget.txn;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _store = StoreScope.read(context);
+    _store = StoreScope.of(context);
+    final there = _store.txns.any((t) => t.id == widget.txn.id);
+    if (_found && !there && !_failed) {
+      // Removed, because its receipt says it failed.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final route = mounted ? ModalRoute.of(context) : null;
+        if (route != null && route.isActive) Navigator.of(context).removeRoute(route);
+      });
+    }
+    _found = there;
     if (reduceMotion(context)) {
       _c.value = 1;
     } else if (_c.value == 0) {
@@ -44,7 +60,7 @@ class _DoneScreenState extends State<DoneScreen> with SingleTickerProviderStateM
   @override
   void dispose() {
     // You saw it and left it as it is.
-    if (widget.txn.unsure && !_failed) _store.seen(widget.txn);
+    if (_found && !_failed) _store.seen(widget.txn);
     _c.dispose();
     super.dispose();
   }
@@ -55,13 +71,18 @@ class _DoneScreenState extends State<DoneScreen> with SingleTickerProviderStateM
     toast(context, 'Removed. No one owes you for it.');
     final nav = Navigator.of(context);
     await _store.deleteTxn(widget.txn);
-    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) nav.pop();
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    if (widget.retry case final again?) {
+      nav.pushReplacement(again());
+    } else {
+      nav.pop();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final t = widget.txn;
+    final t = _txn;
     final parsed = parseNote(t.note ?? '', t.amount);
     final owing = parsed.shares.where((s) => s.person != meKey).toList();
     final match = [
@@ -145,11 +166,11 @@ class _DoneScreenState extends State<DoneScreen> with SingleTickerProviderStateM
                   ),
               ]),
             ),
-            if (t.unsure) ...[
+            if (!sure) ...[
               Pill('It failed', onTap: _itFailed, style: PillStyle.ghost, height: 58, expand: true),
               const SizedBox(height: 10),
             ],
-            Pill('Done', onTap: () => Navigator.pop(context), style: t.unsure ? PillStyle.lime : PillStyle.ghost, height: 58, expand: true),
+            Pill('Done', onTap: () => Navigator.pop(context), style: sure ? PillStyle.ghost : PillStyle.lime, height: 58, expand: true),
           ]),
         ),
       ),

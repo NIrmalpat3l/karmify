@@ -175,9 +175,21 @@ class _PaySheetState extends State<PaySheet> {
 
   void _close() => widget.request == null ? Navigator.pop(context) : Upi.finishRequest();
 
+  /// Closes the editor when its payment is removed, for example because its
+  /// receipt says it failed.
+  void _closeIfGone() {
+    final store = StoreScope.of(context);
+    if (!_tag || store.txns.any((t) => t.id == widget.txn!.id)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final route = mounted ? ModalRoute.of(context) : null;
+      if (route != null && route.isActive) Navigator.of(context).removeRoute(route);
+    });
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _closeIfGone();
     if (!_accountSet) {
       _accountSet = true;
       final store = StoreScope.read(context);
@@ -192,28 +204,41 @@ class _PaySheetState extends State<PaySheet> {
     final nav = Navigator.of(context);
     if (!await confirmDelete(context, what: 'this payment')) return;
     await store.deleteTxn(widget.txn!);
-    nav.pop();
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) nav.pop();
+  }
+
+  /// What's typed and picked, together. Old habit still works: "### me rahul"
+  /// in the description picks those people too.
+  SplitDraft get _current {
+    final people = [..._with];
+    final fixed = {
+      if (_custom)
+        for (final k in _with)
+          if (parseRupees(_fixed[k]?.text ?? '') case final p? when p > 0) k: p,
+    };
+    if (!_desc.text.contains('###')) return SplitDraft(_desc.text, people, fixed);
+    final d = draftFromNote(_desc.text);
+    // "### rahul" without "me" means you weren't part of it.
+    if (d.people.isNotEmpty && people.length == 1 && people.first == meKey) people.clear();
+    return SplitDraft(d.description, [...people, for (final k in d.people) if (!people.contains(k)) k], {...fixed, ...d.fixed});
   }
 
   /// The note as it will be stored: "dinner ### me rahul:200 amit".
-  String get _note => _desc.text.contains('###') ? _desc.text : noteFromDraft(_desc.text, _with, {
-        if (_custom)
-          for (final k in _with)
-            if (parseRupees(_fixed[k]?.text ?? '') case final p? when p > 0) k: p,
-      });
+  String get _note {
+    final d = _current;
+    return noteFromDraft(d.description, d.people, d.fixed);
+  }
 
-  /// Old habit still works: typing "### me rahul" in the description picks
-  /// those people. Read once you leave the field, so names can be typed out.
+  /// Turns names typed after "###" into picked people. Done once you leave the
+  /// field, so names can be typed out.
   void _readNames() {
-    final text = _desc.text;
-    if (text.contains('###') && mounted) {
-      final d = draftFromNote(text);
+    if (_desc.text.contains('###') && mounted) {
+      final typed = draftFromNote(_desc.text);
+      final d = SplitDraft(typed.description, _current.people, typed.fixed);
       _desc.value = TextEditingValue(text: d.description, selection: TextSelection.collapsed(offset: d.description.length));
-      // "### rahul" without "me" means you weren't part of it.
-      if (d.people.isNotEmpty && _with.length == 1 && _with.first == meKey) _with.clear();
-      for (final k in d.people) {
-        if (!_with.contains(k)) _with.add(k);
-      }
+      _with
+        ..clear()
+        ..addAll(d.people);
       for (final e in d.fixed.entries) {
         _fixedFor(e.key).text = _rupees(e.value);
         _custom = true;
@@ -227,6 +252,7 @@ class _PaySheetState extends State<PaySheet> {
 
   void _toggle(String key) {
     HapticFeedback.selectionClick();
+    _readNames();
     setState(() => _with.contains(key) ? _with.remove(key) : _with.add(key));
   }
 
@@ -256,6 +282,7 @@ class _PaySheetState extends State<PaySheet> {
     if (!store.people.containsKey(key)) {
       await store.savePerson(Person(key, typed!.trim(), color: store.peopleList.length));
     }
+    _readNames();
     if (!_with.contains(key)) setState(() => _with.add(key));
   }
 
@@ -294,7 +321,8 @@ class _PaySheetState extends State<PaySheet> {
     final note = _note.trim();
     try {
       if (_tag) {
-        final t = await store.tag(widget.txn!.withAccount(_account), note, category: _category);
+        final t = await store.edit(widget.txn!, note, accountId: _account, category: _category);
+        if (t == null) return; // removed meanwhile, so this closes by itself
         await store.seen(t);
         nav.pushReplacement(DoneScreen.route(t.unsure ? t.seen() : t, label: 'Split saved'));
       } else if (_recordOnly) {
@@ -336,11 +364,7 @@ class _PaySheetState extends State<PaySheet> {
           return;
         }
         final qr = _qr?.vpa == vpa ? _qr : null;
-        // Banks decline payments to a person when another app starts them by
-        // link, even after the PIN. GPay takes those as a QR picture, and small
-        // shops' stickers too (no merchant code, or 7407). A shop's link opens
-        // filled in everywhere else.
-        final byLink = !_toPerson && !((qr?.mcc == null || qr?.mcc == '7407') && Upi.canSendQr(app, p.amount));
+        final byLink = Upi.shouldUsePaymentLink(app: app, amount: p.amount, toPerson: _toPerson, qr: qr);
         nav.pushReplacement(WaitingScreen.route(
           p,
           fills: byLink || Upi.canSendQr(app, p.amount),
@@ -358,7 +382,8 @@ class _PaySheetState extends State<PaySheet> {
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
     final parsed = parseNote(_note, _paise);
-    final t = widget.txn;
+    // As it is now: its receipt or the app may have confirmed it meanwhile.
+    final t = _tag ? store.txns.where((x) => x.id == widget.txn!.id).firstOrNull ?? widget.txn : null;
     final receipt = widget.receipt;
     final cta = _tag || receipt != null
         ? 'Save split'
@@ -452,6 +477,7 @@ class _PaySheetState extends State<PaySheet> {
                       keyboardType: rupeeKeyboard,
                       inputFormatters: rupeeInput,
                       style: display(60),
+                      clipBehavior: Clip.none, // or the last digit loses its edge
                       decoration: InputDecoration(
                         border: InputBorder.none,
                         hintText: '0',
@@ -521,7 +547,7 @@ class _PaySheetState extends State<PaySheet> {
                     ),
                 ]),
                 const SizedBox(height: 4),
-                _PeoplePicker(selected: _with, onToggle: _toggle, onAdd: _newPerson),
+                _PeoplePicker(selected: [for (final k in _current.people) if (_with.contains(k) || k == meKey || store.people.containsKey(k)) k], onToggle: _toggle, onAdd: _newPerson),
                 AnimatedSize(
                   duration: const Duration(milliseconds: 250),
                   curve: Curves.easeOutCubic,

@@ -20,7 +20,7 @@ typedef Launch = Future<Handoff> Function(PendingPayment p, {bool inside});
 /// coming back. The payment is saved by itself if the app reports it, or if the
 /// phone saw you enter your UPI PIN. Otherwise one tap says how it went.
 class WaitingScreen extends StatefulWidget {
-  const WaitingScreen({super.key, required this.payment, this.launch, this.fills = true, this.typeAmount = false, this.onReply});
+  const WaitingScreen({super.key, required this.payment, this.launch, this.fills = true, this.typeAmount = false, this.onReply, this.failed = false, this.byLink = false});
   final PendingPayment payment;
 
   /// Null when Karmify was closed while you paid: then it only asks.
@@ -36,9 +36,14 @@ class WaitingScreen extends StatefulWidget {
   /// back, instead of Karmify asking or showing it.
   final void Function(Handoff h)? onReply;
 
-  static Route<void> route(PendingPayment p, {Launch? launch, bool fills = true, bool typeAmount = false, void Function(Handoff h)? onReply}) => PageRouteBuilder(
+  /// Opens on "didn't go through", to try again. [byLink] says it was a link
+  /// that failed, so paying inside the app may still work.
+  final bool failed;
+  final bool byLink;
+
+  static Route<void> route(PendingPayment p, {Launch? launch, bool fills = true, bool typeAmount = false, void Function(Handoff h)? onReply, bool failed = false, bool byLink = false}) => PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 350),
-        pageBuilder: (_, __, ___) => WaitingScreen(payment: p, launch: launch, fills: fills, typeAmount: typeAmount, onReply: onReply),
+        pageBuilder: (_, __, ___) => WaitingScreen(payment: p, launch: launch, fills: fills, typeAmount: typeAmount, onReply: onReply, failed: failed, byLink: byLink),
         transitionsBuilder: (_, a, __, child) {
           final t = CurvedAnimation(parent: a, curve: Curves.easeOutCubic);
           return FadeTransition(
@@ -63,14 +68,14 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
   static const _afterReturning = Duration(milliseconds: 450);
 
   late PendingPayment _p = widget.payment;
-  late _Stage _stage = widget.launch == null ? _Stage.asking : _Stage.opening;
+  late _Stage _stage = widget.failed ? _Stage.failed : widget.launch == null ? _Stage.asking : _Stage.opening;
   bool _opened = true;
   bool _filled = true;
   bool _away = false; // in the UPI app now
   bool _wasAway = false;
   bool _launching = false; // waiting for the UPI app's own reply
   bool _started = true; // false when you left before the app opened
-  bool _byLink = false; // the last try was a link, which some apps refuse
+  late bool _byLink = widget.byLink; // the last try was a link, which some apps refuse
   bool _inside = false; // a link was refused, so stay with paying inside
   bool _busy = false; // answering, so ignore a second tap
   bool _comesBack = true; // by itself; offer to turn it on when it doesn't
@@ -86,7 +91,7 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _checkReturn();
-    if (widget.launch != null) _launch();
+    if (widget.launch != null && !widget.failed) _launch();
   }
 
   Future<void> _checkReturn() async {
@@ -164,11 +169,16 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
       setState(() => _stage = _Stage.asking);
       _onStore(); // answered elsewhere in the meantime
     } else if (_showing) {
-      Navigator.of(context).pushReplacement(DoneScreen.route(t, label: 'Paid with ${_p.via}'));
+      Navigator.of(context).pushReplacement(DoneScreen.route(t, label: 'Paid with ${_p.via}', retry: _retry(_byLink)));
     } else {
       _onStore();
     }
   }
+
+  /// This screen again, for when a payment saved from the PIN did fail.
+  Route<void> Function()? _retry(bool byLink) => widget.launch == null
+      ? null
+      : () => WaitingScreen.route(_p, launch: widget.launch, fills: widget.fills, typeAmount: widget.typeAmount, failed: true, byLink: byLink);
 
   /// Tells the app that asked, once. The window closes after this.
   void _handBack(Handoff h) {
@@ -244,10 +254,10 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
       if (!mounted) return;
     }
     if (h.txn case final t? when _showing) {
-      Navigator.of(context).pushReplacement(DoneScreen.route(t, label: 'Paid with ${_p.via}'));
+      Navigator.of(context).pushReplacement(DoneScreen.route(t, label: 'Paid with ${_p.via}', retry: _retry(h.status != null)));
       return;
     }
-    if (h.status == UpiStatus.success) {
+    if (h.status == UpiStatus.success || h.txn != null) {
       // Saved, but something else is on top, or it was answered already.
       _launching = false;
       _onStore();

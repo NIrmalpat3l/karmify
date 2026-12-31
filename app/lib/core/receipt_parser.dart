@@ -21,6 +21,7 @@ class Receipt {
     this.vpa,
     this.reference,
     this.at,
+    this.timed = true,
     this.last4,
   });
   final ReceiptStatus status;
@@ -33,6 +34,9 @@ class Receipt {
   final String? vpa;
   final String? reference; // 12-digit UPI reference (UTR)
   final DateTime? at;
+
+  /// False when the receipt showed only a date, so the time in [at] is a guess.
+  final bool timed;
   final String? last4; // account it was paid from
 
   bool get isEmpty => amount == null && reference == null;
@@ -93,6 +97,7 @@ Receipt parseReceipt(List<ReceiptLine> input, {required DateTime now}) {
 
   final money = _readAmount(lines);
   final party = _readParty(lines);
+  final date = _readDate(lines, now);
   return Receipt(
     status: _readStatus(lines, money?.line.top ?? 0),
     amount: money?.amount,
@@ -100,7 +105,8 @@ Receipt parseReceipt(List<ReceiptLine> input, {required DateTime now}) {
     payee: party.name,
     vpa: party.vpa,
     reference: _readReference(lines),
-    at: _readDate(lines, now),
+    at: date?.at,
+    timed: date?.timed ?? true,
     last4: _readLast4(lines),
   );
 }
@@ -234,7 +240,7 @@ final _monthDay = RegExp('\\b($_m)[a-z]*\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?![\\
 final _numeric = RegExp(r'\b(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})\b');
 final _time = RegExp(r'\b(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap])?\.?m?\b', caseSensitive: false);
 
-DateTime? _readDate(List<ReceiptLine> lines, DateTime now) {
+({DateTime at, bool timed})? _readDate(List<ReceiptLine> lines, DateTime now) {
   for (final (i, l) in lines.indexed) {
     int? d, mo, y;
     if (_numeric.firstMatch(l.text) case final m?) {
@@ -247,7 +253,7 @@ DateTime? _readDate(List<ReceiptLine> lines, DateTime now) {
     if (d == null || mo == null || mo < 1 || mo > 12 || d < 1 || d > 31) continue;
     if (y != null && y < 100) y += 2000;
 
-    var h = 12, min = 0;
+    var h = 12, min = 0, timed = false;
     final next = i + 1 < lines.length ? lines[i + 1].text : '';
     final t = _time.firstMatch(l.text) ?? (next.length <= 9 ? _time.firstMatch(next) : null);
     if (t != null) {
@@ -256,12 +262,13 @@ DateTime? _readDate(List<ReceiptLine> lines, DateTime now) {
       final ap = t[3]?.toLowerCase();
       if (ap == 'p' && h < 12) h += 12;
       if (ap == 'a' && h == 12) h = 0;
-      if (h > 23 || min > 59) (h, min) = (12, 0);
+      timed = h <= 23 && min <= 59;
+      if (!timed) (h, min) = (12, 0);
     }
     var at = DateTime(y ?? now.year, mo, d, h, min);
     // No year on the receipt: a date ahead of today was last year.
     if (y == null && at.isAfter(now.add(const Duration(days: 1)))) at = DateTime(now.year - 1, mo, d, h, min);
-    return at.isAfter(now) ? now : at;
+    return (at: at.isAfter(now) ? now : at, timed: timed);
   }
   return null;
 }

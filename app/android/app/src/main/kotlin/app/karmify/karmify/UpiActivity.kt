@@ -12,6 +12,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.FileProvider
@@ -67,6 +68,9 @@ class Reply(val code: Int, val texts: Map<String, String>?) {
     }
 }
 
+/** A payment handed to a UPI app: when it was started, which is its id, and its link. */
+class Payment(val id: Long, val link: String)
+
 /**
  * Answers that came after Android closed Karmify to free memory, kept until it
  * asks for them. Only the payment link and the UPI app's short reply.
@@ -74,13 +78,9 @@ class Reply(val code: Int, val texts: Map<String, String>?) {
 private object LateReplies {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("replies", Context.MODE_PRIVATE)
 
-    /** Remembers which payment the next answer belongs to. */
-    fun opened(ctx: Context, link: String) = prefs(ctx).edit().putString("link", link).apply()
-
-    fun keep(ctx: Context, code: Int, line: String?) {
-        val link = prefs(ctx).getString("link", null) ?: return
+    fun keep(ctx: Context, p: Payment, code: Int, line: String?) {
         val all = JSONArray(prefs(ctx).getString("late", "[]"))
-        all.put(JSONObject().put("link", link).put("resultCode", code).put("raw", line ?: ""))
+        all.put(JSONObject().put("id", p.id).put("link", p.link).put("resultCode", code).put("raw", line ?: ""))
         prefs(ctx).edit().putString("late", all.toString()).commit()
     }
 
@@ -88,7 +88,7 @@ private object LateReplies {
         val all = JSONArray(prefs(ctx).getString("late", "[]"))
         prefs(ctx).edit().remove("late").apply()
         return (0 until all.length()).map { i ->
-            all.getJSONObject(i).let { mapOf("link" to it.getString("link"), "resultCode" to it.getInt("resultCode"), "raw" to it.getString("raw")) }
+            all.getJSONObject(i).let { mapOf("id" to it.getLong("id"), "link" to it.getString("link"), "resultCode" to it.getInt("resultCode"), "raw" to it.getString("raw")) }
         }
     }
 }
@@ -110,7 +110,28 @@ abstract class UpiActivity : FlutterActivity() {
     /** Dart is waiting for an answer. False after Android closed and restored us. */
     protected val awaitingReply get() = pendingPayment != null
 
-    /** A payment is being handed to a UPI app. */
+    /**
+     * The payment this window handed to a UPI app. Kept when Android closes the
+     * window, so an answer is never taken for another window's payment.
+     */
+    protected var payment: Payment? = null
+        private set
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // First, because starting Flutter reads it.
+        savedInstanceState?.getString(LINK)?.let { payment = Payment(savedInstanceState.getLong(ID), it) }
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        payment?.let {
+            outState.putLong(ID, it.id)
+            outState.putString(LINK, it.link)
+        }
+    }
+
+    /** A payment was just handed to a UPI app. */
     protected open fun payingStarted() {}
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -141,9 +162,9 @@ abstract class UpiActivity : FlutterActivity() {
                     try {
                         pendingPayment = result
                         reply = null
-                        LateReplies.opened(this, uri)
                         @Suppress("DEPRECATION")
                         startActivityForResult(intent, upiRequestCode)
+                        payment = Payment(call.argument<Number>("id")?.toLong() ?: 0L, uri)
                         payingStarted()
                     } catch (e: Exception) {
                         pendingPayment = null
@@ -204,7 +225,8 @@ abstract class UpiActivity : FlutterActivity() {
                 }
                 "lateReplies" -> result.success(if (isFinishing) emptyList() else LateReplies.take(this))
                 "finishRequest" -> {
-                    call.argument<String>("say")?.let { Toast.makeText(applicationContext, it, Toast.LENGTH_LONG).show() }
+                    // Already closing: its answer came late, and Home deals with it.
+                    if (!isFinishing) call.argument<String>("say")?.let { Toast.makeText(applicationContext, it, Toast.LENGTH_LONG).show() }
                     result.success(null)
                     finishRequest()
                 }
@@ -265,7 +287,10 @@ abstract class UpiActivity : FlutterActivity() {
         val answer = Reply.of(resultCode, data)
         reply = answer
         // Android closed Karmify while you paid, so Dart isn't listening yet.
-        val res = pendingPayment ?: return LateReplies.keep(this, resultCode, answer.line())
+        val res = pendingPayment ?: run {
+            payment?.let { LateReplies.keep(this, it, resultCode, answer.line()) }
+            return
+        }
         pendingPayment = null
         res.success(mapOf("resultCode" to resultCode, "raw" to answer.line()))
     }
@@ -335,5 +360,8 @@ abstract class UpiActivity : FlutterActivity() {
     private companion object {
         /** How long after opening the app its PIN screen still counts as this payment. */
         const val PAY_WINDOW_MS = 5 * 60_000L
+
+        const val ID = "payment_id"
+        const val LINK = "payment_link"
     }
 }

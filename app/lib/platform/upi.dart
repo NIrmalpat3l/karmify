@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 
 import '../core/money.dart';
@@ -51,19 +53,11 @@ UpiResult parseUpiResponse(String? raw, int? resultCode) {
   if (raw == null || raw.trim().isEmpty) {
     return UpiResult(UpiStatus.unknown, raw: raw);
   }
-  String text(String v) {
-    try {
-      return Uri.decodeQueryComponent(v);
-    } catch (_) {
-      return v; // a stray % or another script; the status is still readable
-    }
-  }
-
   final kv = <String, String>{};
   for (final part in raw.split('&')) {
     final i = part.indexOf('=');
     if (i <= 0) continue;
-    kv[part.substring(0, i).trim().toLowerCase()] = text(part.substring(i + 1).trim());
+    kv[part.substring(0, i).trim().toLowerCase()] = _text(part.substring(i + 1).trim());
   }
   final s = (kv['status'] ?? '').toUpperCase();
   // Some apps say SUCCESS next to an error code, for example after a wrong PIN.
@@ -84,6 +78,27 @@ UpiResult parseUpiResponse(String? raw, int? resultCode) {
   return UpiResult(status, reference: ref('approvalrefno') ?? ref('txnref') ?? ref('txnid'), raw: raw);
 }
 
+/// A link's fields, by lower-case name. Uri.queryParameters refuses the whole
+/// link when a shop's name isn't proper UTF-8.
+Map<String, String> _fields(Uri u) => {
+      for (final part in u.query.split('&'))
+        if (part.indexOf('=') case final i when i > 0) _text(part.substring(0, i)).toLowerCase(): _text(part.substring(i + 1)),
+    };
+
+String _text(String v) {
+  try {
+    return Uri.decodeQueryComponent(v);
+  } catch (_) {
+    final bytes = <int>[];
+    for (var i = 0; i < v.length; i++) {
+      final hex = v[i] == '%' && i + 2 < v.length ? int.tryParse(v.substring(i + 1, i + 3), radix: 16) : null;
+      if (hex != null) i += 2;
+      bytes.addAll(hex != null ? [hex] : v[i] == '+' ? const [32] : utf8.encode(v[i]));
+    }
+    return utf8.decode(bytes, allowMalformed: true);
+  }
+}
+
 /// UPI IDs that payment companies give to shops. Their stickers often leave out
 /// the merchant code, so without this a shop would look like a person.
 final _shopId = RegExp(
@@ -100,7 +115,7 @@ final _shopId = RegExp(
 UpiQr? parseUpiQr(String raw) {
   final u = Uri.tryParse(raw.trim());
   if (u == null || u.scheme.toLowerCase() != 'upi') return null;
-  final q = {for (final e in u.queryParameters.entries) e.key.toLowerCase(): e.value};
+  final q = _fields(u);
   final pa = q['pa']?.trim();
   if (pa == null || !pa.contains('@')) return null;
   final am = q['am'];
@@ -149,7 +164,7 @@ class Upi {
     final tn = note.length > 50 ? note.substring(0, 50) : note;
     final qr = qrRaw == null ? null : Uri.tryParse(qrRaw);
     if (qr != null && qr.scheme.toLowerCase() == 'upi') {
-      final keys = {for (final k in qr.queryParameters.keys) k.toLowerCase(): qr.queryParameters[k]};
+      final keys = _fields(qr);
       if (keys['pa']?.trim().toLowerCase() == vpa.trim().toLowerCase()) {
         // A person's signed QR without an amount is only an address: write the
         // plain form of it below, which can carry the amount.
@@ -189,6 +204,14 @@ class Upi {
   static const Paise qrShareLimit = 200000;
 
   static bool canSendQr(UpiApp app, Paise amount) => _takesQr.contains(app.package) && amount <= qrShareLimit;
+
+  /// P2P payments must not be handed to another UPI app as a payment link:
+  /// banks can decline them after PIN entry. Use a QR where supported, or let
+  /// the user complete the payment in the app.
+  static bool shouldUsePaymentLink({required UpiApp app, required Paise amount, required bool toPerson, UpiQr? qr}) {
+    if (toPerson) return false;
+    return !(canSendQr(app, amount) && (qr?.mcc == null || qr?.mcc == '7407'));
+  }
 
   /// The app that can pay a person from Karmify (Google Pay), if installed.
   static Future<UpiApp?> personApp() async {
@@ -233,10 +256,11 @@ class Upi {
 
   /// Answers to payments that arrived after Android had closed Karmify, with
   /// the link each was opened with. Each is given once.
-  static Future<List<(String, UpiResult)>> lateReplies() async {
+  /// With the time the payment was started, which tells them apart.
+  static Future<List<(int, String, UpiResult)>> lateReplies() async {
     try {
       final all = await _ch.invokeListMethod<Map<dynamic, dynamic>>('lateReplies') ?? const [];
-      return [for (final m in all) (m['link'] as String, parseUpiResponse(m['raw'] as String?, m['resultCode'] as int?))];
+      return [for (final m in all) (m['id'] as int, m['link'] as String, parseUpiResponse(m['raw'] as String?, m['resultCode'] as int?))];
     } on PlatformException {
       return const [];
     }
@@ -301,9 +325,9 @@ class Upi {
   }
 
   /// Opens [app] (or the system chooser when null) and waits for its reply.
-  static Future<UpiResult> payWith(UpiApp? app, String uri) async {
+  static Future<UpiResult> payWith(UpiApp? app, String uri, {required int id}) async {
     try {
-      final r = await _ch.invokeMapMethod<String, dynamic>('pay', {'uri': uri, 'package': app?.package});
+      final r = await _ch.invokeMapMethod<String, dynamic>('pay', {'uri': uri, 'package': app?.package, 'id': id});
       return parseUpiResponse(r?['raw'] as String?, r?['resultCode'] as int?);
     } on PlatformException catch (e) {
       return UpiResult(UpiStatus.unknown, raw: e.code, notOpened: e.code == 'NO_APP');

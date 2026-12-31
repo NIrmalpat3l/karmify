@@ -17,13 +17,10 @@ import android.os.Bundle
  * Android only returns an answer to the window that asked.
  */
 class PayRequestActivity : UpiActivity() {
-    private var paying = false // handed to a UPI app, so it may have been paid
-
     override fun onCreate(savedInstanceState: Bundle?) {
         // Anyone can open this window. Only the link counts, not extras that
         // would change how Flutter starts.
         intent?.replaceExtras(null as Bundle?)
-        paying = savedInstanceState?.getBoolean(PAYING) == true // before Dart starts, which reads it
         super.onCreate(savedInstanceState)
         setResult(Activity.RESULT_CANCELED)
         if (link() == null) finish()
@@ -36,7 +33,6 @@ class PayRequestActivity : UpiActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putBoolean(PAYING, paying)
         reply?.let { r ->
             outState.putBundle(REPLY, Bundle().apply {
                 putInt("code", r.code)
@@ -52,7 +48,7 @@ class PayRequestActivity : UpiActivity() {
      * closed this window after the payment had been handed over.
      */
     override fun getDartEntrypointArgs(): List<String> =
-        listOf("pay-request", link() ?: "", askedBy() ?: "", if (paying) "restored" else "")
+        listOf("pay-request", link() ?: "", askedBy() ?: "", if (payment != null) "restored" else "")
 
     private fun link(): String? {
         val uri = intent?.data?.normalizeScheme() ?: return null
@@ -75,10 +71,7 @@ class PayRequestActivity : UpiActivity() {
         }
     }
 
-    override fun payingStarted() {
-        paying = true
-        setResult(Activity.RESULT_CANCELED) // not the answer to an earlier try
-    }
+    override fun payingStarted() = setResult(Activity.RESULT_CANCELED) // not the answer to an earlier try
 
     /** Set at once, so the other app gets it however this window closes. */
     private fun answer(r: Reply) = setResult(r.code, r.toIntent())
@@ -97,7 +90,6 @@ class PayRequestActivity : UpiActivity() {
     override fun finishRequest() = finish()
 
     private companion object {
-        const val PAYING = "paying"
         const val REPLY = "reply"
     }
 }
