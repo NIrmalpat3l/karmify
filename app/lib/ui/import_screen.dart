@@ -432,6 +432,10 @@ class _ImportScreenState extends State<ImportScreen> {
             const SizedBox(height: 10),
             _Note(Icons.build_circle_outlined, '${imp.fixes} ${imp.fixes == 1 ? 'payment was' : 'payments were'} saved the wrong way round before. Saving puts ${imp.fixes == 1 ? 'it' : 'them'} right.'),
           ],
+          if (imp.corrected != null) ...[
+            const SizedBox(height: 10),
+            const _Note(Icons.account_balance_outlined, 'Karmify had this down as a credit card. Saving makes it a bank account.'),
+          ],
           if (imp.newAccounts.isNotEmpty) ...[
             const SizedBox(height: 10),
             _Note(Icons.account_balance_outlined, 'Some were paid from ${_and([for (final a in imp.newAccounts.values) a.label])}. Saving adds ${imp.newAccounts.length == 1 ? 'that account' : 'those accounts'} too.'),
@@ -675,7 +679,7 @@ class _Trust extends StatelessWidget {
                 : (Icons.info_outline_rounded, K.blue, '$n ${n == 1 ? 'line' : 'lines'} read', '${inr(spent)} out, ${inr(got)} in. ${s.card ? 'Check it against your card bill' : 'Check that this looks right'}');
     return KCard(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: Row(children: [
+      child: Row(crossAxisAlignment: proven || s.addsUp ? CrossAxisAlignment.center : CrossAxisAlignment.start, children: [
         Icon(icon, color: color, size: 22),
         const SizedBox(width: 12),
         Expanded(

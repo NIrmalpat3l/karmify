@@ -205,6 +205,16 @@ def titles_left():
         d.y += 4
     d.save('titles_left.pdf')
 
+def signs_apart():
+    """Only a separate minus says it's money out, and every text has the same
+    "UPI - " in front."""
+    d = Doc(); d.at(30, 'SOME BANK', y=50); d.y = 100
+    for x, t in [(30, 'Date'), (100, 'Description'), (400, 'Amount')]: d.at(x, t)
+    d.y += 16
+    for day, t, ref, amt in HDFC[:9]:
+        d.at(30, day); d.at(100, 'UPI - ' + ' '.join(t.split('-')[1:2]).title()); d.at(480, ('- ' if amt < 0 else '') + money(amt), True); d.y += 13
+    d.save('signs_apart.pdf')
+
 def upi_app(name='upi_app.pdf', rupee='Rs.', font=None):
     """The way UPI apps print it: no running balance, no year, a note column."""
     d = Doc(); d.at(30, 'UPI Statement for', y=40); d.at(30, "1 DEC'26 - 31 DEC'26", y=52); d.y = 90
@@ -225,6 +235,6 @@ def upi_app(name='upi_app.pdf', rupee='Rs.', font=None):
 def picture():
     d = fitz.open(); d.new_page().draw_rect((50, 50, 200, 200), fill=(.5, .5, .5)); d.save(os.path.join(HERE, 'scan.pdf'))
 
-ALL = (hdfc_b, hdfc_a, sbi_email, sbi_yono, hdfc_card, sbi_card, axis_newest_first, titles_left, upi_app, picture)
+ALL = (hdfc_b, hdfc_a, sbi_email, sbi_yono, hdfc_card, sbi_card, axis_newest_first, titles_left, signs_apart, upi_app, picture)
 for f in ALL:
     if len(sys.argv) < 2 or f.__name__ in sys.argv[1:]: f()

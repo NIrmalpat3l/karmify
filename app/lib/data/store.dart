@@ -649,6 +649,7 @@ class Store extends ChangeNotifier {
     String? anchorBefore, anchorKey;
     final id = await _db.all((tx) async {
       final account = imp.account.id ?? await tx.insert('accounts', imp.account.toRow()..remove('id'));
+      if (imp.corrected case final a?) await tx.update('accounts', a.toRow()..remove('id'), where: 'id = ?', whereArgs: [account]);
       final others = <String, int>{};
       for (final digits in {for (final i in items) ?i.newHome}) {
         newAccounts.add(others[digits] = await tx.insert('accounts', imp.newAccounts[digits]!.toRow()..remove('id')));
@@ -775,7 +776,7 @@ class Store extends ChangeNotifier {
         if (imp.account.id == null) {
           await tx.delete('accounts', where: 'id = ?', whereArgs: [id]);
         } else {
-          await tx.update('accounts', {'opening': imp.account.opening, 'last4': imp.account.last4}, where: 'id = ?', whereArgs: [id]);
+          await tx.update('accounts', imp.account.toRow()..remove('id'), where: 'id = ?', whereArgs: [id]);
         }
         final left = {for (final e in await tx.query('entries', columns: ['person'], distinct: true)) e['person']};
         for (final p in await tx.query('people', columns: ['key'])) {

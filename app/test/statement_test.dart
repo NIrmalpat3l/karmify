@@ -84,10 +84,17 @@ void main() {
     expect((s.unsure, s.unread, s.addsUp, s.last4), (0, 0, false, '4321'));
   });
 
+  test('a minus printed apart from the amount', () async {
+    final s = await read('signs_apart');
+    expect(amounts(s), hdfc.take(9));
+    expect((s.unsure, s.unread), (0, 0));
+    expect(texts(s).first.payee, 'Sharma Dhaba');
+  });
+
   test('a UPI app, with your notes and two accounts', () async {
     final s = await read('upi_app');
     expect(amounts(s), [-196000, -6000, 50000, -45000]);
-    expect((s.app, s.unsure, s.unread), (true, 0, 0));
+    expect((s.app, s.unsure, s.unread, s.bank, s.last4), (true, 0, 0, 'SBI', '0917'));
     final t = texts(s);
     expect([for (final n in t) n.payee], ['Priya S', 'Hostel Canteen', 'Rahul Kumar', 'Sharma Dhaba']);
     expect([for (final n in t) n.account], ['0917', '0917', '4321', '4321']);

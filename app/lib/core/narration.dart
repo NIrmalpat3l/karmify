@@ -3,7 +3,7 @@ enum Channel { upi, card, transfer, cash, charge, interest, cardBill, other }
 
 /// A bank's text for one payment, taken apart.
 class Narration {
-  const Narration(this.channel, {this.payee, this.vpa, this.cut = false, this.reference, this.note, this.account, this.own = false});
+  const Narration(this.channel, {this.payee, this.vpa, this.cut = false, this.reference, this.note, this.account, this.accountText, this.own = false});
   final Channel channel;
   final String? payee;
   final String? vpa;
@@ -11,6 +11,7 @@ class Narration {
   final String? reference; // the 12-digit UPI or IMPS number
   final String? note; // what you typed, if it's more than the app's default
   final String? account; // the last digits of your account, in a UPI app's list
+  final String? accountText; // and all it says about it: "HDFC Bank 4321"
   final bool own; // to another account of yours
 }
 
@@ -126,6 +127,7 @@ Narration _fromApp(String t) {
     reference: number.firstMatch(byLabel ?? '')?[0] ?? number.firstMatch(rest)?[0],
     note: cleanNote(of(RegExp(r'^(?:note|message|remark)', caseSensitive: false))),
     account: RegExp(r'(\d{2,4})\s*$').firstMatch(from ?? '')?[1],
+    accountText: from?.trim(),
     own: head[1]!.toLowerCase().startsWith('self'),
   );
 }

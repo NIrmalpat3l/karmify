@@ -139,10 +139,20 @@ class StatementImport extends ChangeNotifier {
       if (ends.single.id != account.id) i.home = ends.single.id;
     } else if (ends.isEmpty && digits.length == 4 && digits != statement.last4 && digits != account.last4) {
       i.newHome = digits;
-      final card = RegExp('credit card', caseSensitive: false).hasMatch(i.row.narration);
+      final card = RegExp('credit card', caseSensitive: false).hasMatch(i.text.accountText ?? '');
       newAccounts.putIfAbsent(
-          digits, () => Account(name: bankNamed(i.row.narration) ?? (card ? 'Credit card' : 'Bank'), kind: card ? AccountKind.card : AccountKind.bank, last4: digits, color: accounts.length + 1 + newAccounts.length));
+          digits, () => Account(name: bankNamed(i.text.accountText ?? '') ?? (card ? 'Credit card' : 'Bank'), kind: card ? AccountKind.card : AccountKind.bank, last4: digits, color: accounts.length + 1 + newAccounts.length));
     }
+  }
+
+  /// A bank account that was added as a credit card, because its statement has
+  /// no running balance. This is what it should be.
+  Account? get corrected {
+    final a = account;
+    if (fixes == 0 || a.id == null || a.kind != AccountKind.card || statement.card || statement.app) return null;
+    if (_txns.any((t) => (t.accountId == a.id || t.toAccountId == a.id) && t.source != 'statement')) return null; // you use it as a card
+    return Account(
+        id: a.id, name: RegExp('card', caseSensitive: false).hasMatch(a.name) ? statement.bank ?? 'Bank' : a.name, kind: AccountKind.bank, last4: a.last4, opening: a.opening, color: a.color, archived: a.archived);
   }
 
   int? _homeOf(ImportItem i) => i.newHome != null ? null : i.home ?? account.id;

@@ -117,6 +117,20 @@ void main() {
     expect(left(), 1000000 + 45000 - 6000 + 15000 + 800000);
   });
 
+  test('a bank account that was taken for a card becomes one', () async {
+    await store.saveImport(await store.review(read(lines, flip: true), const Account(name: 'Credit card', kind: AccountKind.card, last4: '4321')));
+    final imp = await store.review(read(lines), bank());
+    expect(imp.corrected?.label, 'HDFC ••4321');
+    final r = await store.saveImport(imp);
+    expect((bank().name, bank().kind, store.accounts.length), ('HDFC', AccountKind.bank, 1));
+    expect((await store.review(read(lines), bank())).corrected, isNull);
+    await r.undo();
+    expect((bank().name, bank().kind), ('Credit card', AccountKind.card));
+    // Not one you pay with yourself.
+    await store.recordManual(amount: 5000, note: 'chai', accountId: bank().id!, at: DateTime(2026, 12, 20));
+    expect((await store.review(read(lines), bank())).corrected, isNull);
+  });
+
   // ---------- UPI apps ----------
 
   Statement app(List<(int, int, String)> lines) => Statement(app: true, last4: '4321', rows: [

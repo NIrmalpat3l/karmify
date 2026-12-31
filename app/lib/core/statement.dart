@@ -285,7 +285,7 @@ Statement _read(List<_Line> lines, _Rules rules) {
   final spent = out.where((r) => r.debit).fold<int>(0, (a, r) => a + r.amount), got = out.where((r) => !r.debit).fold<int>(0, (a, r) => a + r.amount);
   final all = lines.map((l) => l.text).join('\n').toLowerCase();
   return Statement(
-    bank: _bank(lines.sublist(0, first)) ?? _bank(lines),
+    bank: app ? _bankOf(out, _paidFrom(out)) : _bank(lines.sublist(0, first)) ?? _bank(lines),
     last4: app ? _paidFrom(out) : _last4(lines.sublist(0, first)) ?? _last4(lines),
     card: !app && (owes || (head?.balance == null && !balances && all.contains('credit card'))),
     rows: out,
@@ -306,6 +306,15 @@ String? _paidFrom(List<StatementRow> rows) {
     if (readNarration(r.narration).account case final a? when a.length == 4) n[a] = (n[a] ?? 0) + 1;
   }
   return n.isEmpty ? null : n.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+}
+
+String? _bankOf(List<StatementRow> rows, String? last4) {
+  if (last4 == null) return null;
+  for (final r in rows) {
+    final n = readNarration(r.narration);
+    if (n.account == last4) return bankNamed(n.accountText ?? '');
+  }
+  return null;
 }
 
 /// A column that says "DEBIT" or "CR" on most lines, before the amount or at
@@ -609,7 +618,7 @@ class _Money {
   /// The amounts at the end of a line. Those inside the text don't count.
   static List<_Money> all(List<Word> w, int from, {bool loose = false}) {
     final out = <_Money>[];
-    bool close(int i) => w[i + 1].left - w[i].right < (w[i].bottom - w[i].top) * .9;
+    bool close(int i) => _gap(w, i + 1) < .9;
     for (var i = from; i < w.length; i++) {
       final m = _form.firstMatch(w[i].text), bare = m == null ? _whole.firstMatch(w[i].text) : null;
       if (m == null) {
@@ -666,6 +675,10 @@ final _closing = RegExp(r'closing ?bal|carried ?f(orwar|w)?d|^c/f\b', caseSensit
 List<Word> _textOf(_Line l, _Start? s, double left, double right) =>
     s != null ? [for (final w in s.words) if (w.left < right - 1) w] : [for (final w in l.words) if (w.left >= left - 4 && w.left < right - 1) w];
 
+/// The space before word [i], in letter heights. A dash has hardly any height of
+/// its own, so its neighbour counts too.
+double _gap(List<Word> w, int i) => (w[i].left - w[i - 1].right) / max(w[i].bottom - w[i].top, w[i - 1].bottom - w[i - 1].top);
+
 /// Where another column starts to the right of the text: most rows have a word
 /// starting there, mostly with a wide gap before it, and none runs across it.
 double? _nextColumn(List<List<Word>> rows, double textLeft) {
@@ -677,7 +690,7 @@ double? _nextColumn(List<List<Word>> rows, double textLeft) {
     final gaps = <double>[
       for (final r in full)
         for (var i = 1; i < r.length; i++)
-          if ((r[i].left - x).abs() < 1.5) (r[i].left - r[i - 1].right) / (r[i].bottom - r[i].top),
+          if ((r[i].left - x).abs() < 1.5) _gap(r, i),
     ]..sort();
     if (gaps.length * 2 <= rows.length || gaps[gaps.length ~/ 2] < 1) continue;
     if (rows.any((r) => r.any((w) => w.left < x - 1.5 && w.right > x + 1.5))) continue;
@@ -708,7 +721,7 @@ String _besideEachOther(List<List<Word>> pieces) {
   for (final line in pieces) {
     var from = 0;
     for (var i = 1; i <= line.length; i++) {
-      if (i < line.length && line[i].left - line[i - 1].right < (line[i].bottom - line[i].top) * 1.5) continue;
+      if (i < line.length && _gap(line, i) < 1.5) continue;
       final left = line[from].left;
       final at = columns.keys.where((x) => (x - left).abs() < 8).firstOrNull ?? left;
       (columns[at] ??= []).add(line.sublist(from, i).map((w) => w.text).join(' '));
