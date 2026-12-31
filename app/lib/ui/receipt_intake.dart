@@ -5,7 +5,6 @@ import '../core/receipt_parser.dart';
 import '../data/models.dart';
 import 'accounts_screen.dart';
 import 'pay_sheet.dart';
-import 'theme.dart';
 import 'widgets.dart';
 
 final _utr = RegExp(r'^\d{12}$');
@@ -133,34 +132,20 @@ Future<void> handleSharedReceipt(BuildContext context, List<ReceiptLine> lines) 
   }
 }
 
-Future<bool> _removeFailed(BuildContext context, Txn t) async =>
-    await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text('This payment failed', style: display(20, weight: FontWeight.w700)),
-        content: Text('You have ${inr(t.amount)} to ${t.party} saved, from ${clock(t.at)}. Remove it, so no one owes you for it?',
-            style: body(14, color: K.muted, height: 1.4)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: Text('Keep it', style: body(14, color: K.muted))),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: Text('Remove', style: body(14, weight: FontWeight.w700, color: K.coral))),
-        ],
-      ),
-    ) ??
-    false;
+Future<bool> _removeFailed(BuildContext context, Txn t) => askFirst(
+      context,
+      title: 'This payment failed',
+      text: 'You have ${inr(t.amount)} to ${t.party} saved, from ${clock(t.at)}. Remove it, so no one owes you for it?',
+      yes: 'Remove',
+      no: 'Keep it',
+      danger: true,
+    );
 
-Future<bool> _isIt(BuildContext context, ReceiptMatch m, Receipt r) async =>
-    await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text('Is it this payment?', style: display(20, weight: FontWeight.w700)),
-        content: Text(
-            '${inr(m.amount)} to ${m.party}, ${clock(m.at)}.\n\n'
-            'The receipt says ${r.payee ?? r.vpa}. A shop can have another name at the bank than on its QR.',
-            style: body(14, color: K.muted, height: 1.4)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: Text('No, another one', style: body(14, color: K.muted))),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: Text('Yes', style: body(14, weight: FontWeight.w700, color: K.lime))),
-        ],
-      ),
-    ) ??
-    false;
+Future<bool> _isIt(BuildContext context, ReceiptMatch m, Receipt r) => askFirst(
+      context,
+      title: 'Is it this payment?',
+      text: '${inr(m.amount)} to ${m.party}, ${clock(m.at)}.\n\n'
+          'The receipt says ${r.payee ?? r.vpa}. A shop can have another name at the bank than on its QR.',
+      yes: 'Yes',
+      no: 'No, another one',
+    );

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,10 +12,12 @@ import '../core/note_parser.dart';
 import '../core/receipt_parser.dart';
 import '../data/ask_model.dart';
 import '../data/models.dart';
+import '../data/store.dart';
 import '../platform/phone_model.dart';
 import '../platform/upi.dart';
 import 'accounts_screen.dart';
 import 'category_ui.dart';
+import 'coupon.dart';
 import 'done_screen.dart';
 import 'pay_request_screen.dart';
 import 'scan_screen.dart';
@@ -62,12 +65,12 @@ class PaySheet extends StatefulWidget {
 
   static Future<void> open(BuildContext context, PaySheet sheet) => Navigator.of(context).push(PageRouteBuilder(
         opaque: true,
-        transitionDuration: const Duration(milliseconds: 450),
-        reverseTransitionDuration: const Duration(milliseconds: 300),
+        transitionDuration: M.sheet,
+        reverseTransitionDuration: const Duration(milliseconds: 240),
         pageBuilder: (_, __, ___) => sheet,
         transitionsBuilder: (context, a, __, child) {
-          if (reduceMotion(context)) return child;
-          final curve = CurvedAnimation(parent: a, curve: const Cubic(.2, .9, .25, 1), reverseCurve: Curves.easeInCubic);
+          if (reduceMotion(context)) return FadeTransition(opacity: a, child: child);
+          final curve = CurvedAnimation(parent: a, curve: M.drawer, reverseCurve: Curves.easeInCubic);
           return SlideTransition(position: Tween(begin: const Offset(0, 1), end: Offset.zero).animate(curve), child: child);
         },
       ));
@@ -499,231 +502,133 @@ class _PaySheetState extends State<PaySheet> {
         ? 'Save split'
         : _recordOnly
             ? (_paise > 0 ? 'Save ${inr(_paise)}' : 'Save')
-            : _toPerson && _hasPersonApp
-                ? 'Pay ${inr(_paise)} with GPay'
-                : 'Pay ${inr(_paise)} with UPI app';
+            : '${_paise > 0 ? 'Pay ${inr(_paise)}' : 'Pay'} with ${_toPerson && _hasPersonApp ? 'GPay' : 'a UPI app'}';
+
+    final title = _tag
+        ? 'Edit payment'
+        : receipt != null
+            ? 'From your receipt'
+            : widget.request != null
+                ? 'Pay ${widget.request!.from ?? 'with Karmify'}'
+                : widget.byHand
+                    ? 'Add a payment'
+                    : 'New payment';
 
     return Scaffold(
       body: SafeArea(
         child: Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-            child: Row(children: [
-              Pressable(
-                semanticLabel: 'Close',
-                onTap: _close,
-                child: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(color: K.surface, shape: BoxShape.circle, border: Border.all(color: K.line)),
-                  child: const Icon(Icons.close_rounded, size: 20, color: K.text),
-                ),
-              ),
-              Expanded(child: Center(child: Text(_tag ? 'Edit payment' : receipt != null ? 'From your receipt' : widget.request != null ? 'Pay ${widget.request!.from ?? 'with Karmify'}' : widget.byHand ? 'Add a payment' : 'New payment', maxLines: 1, overflow: TextOverflow.ellipsis, style: display(17, weight: FontWeight.w700)))),
-              if (_tag)
-                RoundIconButton(icon: Icons.delete_outline_rounded, label: 'Delete payment', color: K.coral, onTap: _delete)
-              else
-                const SizedBox(width: 44),
-            ]),
+          TopBar(
+            title: title,
+            close: true,
+            onBack: _close,
+            actions: [if (_tag) KIcon(Icons.delete_outline_rounded, 'Delete payment', _delete, color: K.bad)],
           ),
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+              padding: const EdgeInsets.only(top: 12, bottom: 20),
               children: [
-                if (t != null)
-                  KCard(
-                    radius: 20,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    child: Row(children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(color: K.text, borderRadius: BorderRadius.circular(12)),
-                        child: Text(t.party[0].toUpperCase(), style: display(18, color: K.bg)),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text(t.party, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(15, weight: FontWeight.w600)),
-                          Text(
-                            [if (t.bank != null) t.account == null ? t.bank! : '${t.bank} ••${t.account}', ?whenOf(t)].join(' · '),
-                            style: mono(12, weight: FontWeight.w400, color: K.muted),
-                          ),
-                        ]),
-                      ),
-                      Text(switch (t.source) { 'app' => 'via UPI app', 'pin' || 'seen' => 'saved after PIN', 'receipt' => 'from receipt', 'statement' => 'from statement', _ => 'manual' }, style: body(12, color: K.muted)),
-                    ]),
-                  )
-                else if (receipt == null && widget.request == null && !widget.byHand)
-                  Row(children: [
-                    Expanded(
-                      child: _SegButton(label: 'Pay with UPI app', on: !_recordOnly, onTap: () => setState(() {
-                        _recordOnly = false;
-                        if (_amountSet) _amount.text = _rupees(_qr!.amount!);
-                      })),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _SegButton(label: 'Already paid', on: _recordOnly, onTap: () => setState(() => _recordOnly = true)),
-                    ),
-                  ]),
-                if (t != null && t.byPin)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(onPressed: _delete, child: Text('It failed? Remove it', style: body(13, weight: FontWeight.w500, color: K.coral))),
-                  ),
-                const SizedBox(height: 8),
-                // Amount
-                Row(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.center, children: [
-                  Text('₹', style: display(40, weight: FontWeight.w700, color: K.faint)),
-                  const SizedBox(width: 4),
-                  Flexible(
-                    child: IntrinsicWidth(
-                      child: TextField(
-                        controller: _amount,
-                        focusNode: _amountFocus,
-                        readOnly: _tag || _amountSet,
-                        autofocus: !_tag && !widget.scanOnOpen && !_amountSet && (receipt == null || receipt.amount == null),
-                        keyboardType: rupeeKeyboard,
-                        inputFormatters: rupeeInput,
-                        style: display(60),
-                        clipBehavior: Clip.none, // or the last digit loses its edge
-                        decoration: InputDecoration(
-                          border: InputBorder.none,
-                          hintText: '0',
-                          hintStyle: display(60, color: K.line2),
-                          isCollapsed: true,
-                          contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                        ),
-                        onSubmitted: (_) => _noteFocus.requestFocus(),
-                      ),
+                if (t == null && receipt == null && widget.request == null && !widget.byHand)
+                  Inset(
+                    child: Segments(
+                      options: const ['Pay with UPI app', 'Already paid'],
+                      selected: _recordOnly ? 1 : 0,
+                      onChanged: (i) => setState(() {
+                        _recordOnly = i == 1;
+                        if (!_recordOnly && _amountSet) _amount.text = _rupees(_qr!.amount!);
+                      }),
                     ),
                   ),
-                ]),
-                if (_amountSet)
-                  Center(child: Text(widget.request == null ? 'Set by the QR' : 'Set by ${widget.request!.from ?? 'the app that asked'}', style: body(13, color: K.muted))),
-                if (receipt != null && receipt.amount != null && !receipt.amountSure && widget.pending == null)
-                  Center(
-                    child: Text('Check this amount against the receipt', style: body(13, weight: FontWeight.w600, color: K.coral)),
-                  ),
-                if (receipt != null && !_editPayee) ...[
-                  const SizedBox(height: 8),
-                  _ReceiptCard(name: _payee.text, receipt: receipt, onEdit: () => setState(() => _editPayee = true)),
-                ] else if (!_tag && _qr != null && !_recordOnly) ...[
-                  const SizedBox(height: 8),
-                  if (widget.request != null)
-                    _VendorCard(qr: _qr!, shop: _qr!.merchant)
-                  else ...[
-                    _VendorCard(qr: _qr!, shop: _shop, onRescan: _scan, onEdit: () => setState(() => _qr = null)),
-                    if (!_qr!.merchant)
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton(
-                          onPressed: () => store.setShop(_qr!.vpa, !_shop),
-                          child: Text(_shop ? 'Marked as a shop. Some banks decline these after the PIN. Undo' : 'Is this a shop? Open any app filled in',
-                              style: body(13, weight: FontWeight.w500, color: _shop ? K.muted : K.lime)),
-                        ),
-                      ),
-                  ],
-                ] else if (!_tag && _recordOnly && receipt == null) ...[
-                  const SizedBox(height: 8),
-                  _Field(controller: _payee, label: 'Paid to', hint: 'Sharma Dhaba'),
-                  if (_payees case final past when past.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: SizedBox(
-                        height: 44,
-                        child: ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          itemCount: past.length,
-                          separatorBuilder: (_, __) => const SizedBox(width: 8),
-                          itemBuilder: (_, i) => ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 220),
-                            child: Pill(past[i].counterparty!, style: PillStyle.ghost, onTap: () => _paidTo(past[i])),
-                          ),
-                        ),
-                      ),
+                Inset(
+                  top: 4,
+                  child: Center(
+                    child: AmountField(
+                      controller: _amount,
+                      focusNode: _amountFocus,
+                      readOnly: _tag || _amountSet,
+                      autofocus: !_tag && !widget.scanOnOpen && !_amountSet && (receipt == null || receipt.amount == null),
+                      onSubmitted: (_) => _noteFocus.requestFocus(),
                     ),
-                  const SizedBox(height: 20),
-                  const SectionLabel('When'),
-                  _days(),
-                ] else if (!_tag) ...[
-                  if (!_recordOnly) ...[
-                    const SizedBox(height: 8),
-                    Pill('Scan QR', style: PillStyle.ghost, icon: Icons.qr_code_scanner_rounded, expand: true, height: 52, onTap: _scan),
-                    const SizedBox(height: 4),
-                    Center(child: Text('or enter it yourself', style: body(12, color: K.faint))),
-                  ],
-                  const SizedBox(height: 8),
-                  _Field(controller: _vpa, label: _recordOnly ? 'Paid to (UPI ID, optional)' : 'Pay to (UPI ID)', hint: 'shop@okaxis', mono: true),
-                  const SizedBox(height: 12),
-                  _Field(controller: _payee, label: 'Name (optional)', hint: 'Sharma Dhaba'),
-                ],
-                const SizedBox(height: 20),
-                _Field(
-                  controller: _desc,
-                  focusNode: _noteFocus,
-                  label: 'What for',
-                  hint: 'Biryani night',
-                  autofocus: _tag,
+                  ),
                 ),
-                const SizedBox(height: 14),
+                if (t != null)
+                  Inset(
+                    child: Column(children: [
+                      Text('to ${t.party}', textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: body(18, weight: FontWeight.w600)),
+                      const SizedBox(height: 2),
+                      Text(
+                        [
+                          if (t.bank != null) t.account == null ? t.bank! : '${t.bank} ••${t.account}',
+                          ?whenOf(t),
+                          switch (t.source) { 'app' => 'told by the UPI app', 'pin' || 'seen' => 'saved after your PIN', 'receipt' => 'from a receipt', 'statement' => 'from a statement', _ => 'added by you' },
+                        ].join(', '),
+                        textAlign: TextAlign.center,
+                        style: body(15, color: K.muted),
+                      ),
+                      if (t.byPin)
+                        TextButton(onPressed: _delete, style: TextButton.styleFrom(foregroundColor: K.bad), child: const Text('It failed? Remove it')),
+                    ]),
+                  ),
+                if (_amountSet)
+                  Inset(child: Text(widget.request == null ? 'Set by the QR' : 'Set by ${widget.request!.from ?? 'the app that asked'}', textAlign: TextAlign.center, style: body(15, color: K.muted))),
+                if (receipt != null && receipt.amount != null && !receipt.amountSure && widget.pending == null)
+                  Inset(child: Text('Check this amount against the receipt', textAlign: TextAlign.center, style: body(15, weight: FontWeight.w600, color: K.bad))),
+                Inset(top: 14, child: _payeePart(store, receipt)),
+                const SizedBox(height: 22),
+                Inset(
+                  child: _Field(controller: _desc, focusNode: _noteFocus, label: 'What for', hint: 'Biryani night', autofocus: _tag && !widget.txn!.tagged),
+                ),
+                const SizedBox(height: 12),
                 CategoryPicker(selected: _category, auto: _picked == null, onChanged: (c) => setState(() => _picked = c)),
-                const SizedBox(height: 20),
-                Row(children: [
-                  const Expanded(child: SectionLabel('Split with')),
-                  if (_with.length > 1 || (_with.length == 1 && _with.first != meKey))
-                    _MiniToggle(
-                      options: const ['Equally', 'Custom'],
-                      selected: _custom ? 1 : 0,
-                      onChanged: (i) => setState(() => _custom = i == 1),
-                    ),
-                ]),
+                const SizedBox(height: 22),
+                Inset(
+                  bottom: 4,
+                  child: Beside(
+                    side: _with.length > 1 || (_with.length == 1 && _with.first != meKey)
+                        ? Segments(small: true, options: const ['Equally', 'Custom'], selected: _custom ? 1 : 0, onChanged: (i) => setState(() => _custom = i == 1))
+                        : const SizedBox(),
+                    child: const FieldLabel('Split with'),
+                  ),
+                ),
                 if (_usual case final g?)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
+                  Inset(
+                    bottom: 10,
                     child: Align(
                       alignment: Alignment.centerLeft,
-                      child: Pill(
-                          '${g.why}: ${[
-                            if (g.from == GuessFrom.model && g.about.isNotEmpty) g.about,
-                            if (g.people.isNotEmpty) [for (final k in g.people) k == meKey ? 'You' : store.person(k).name.split(' ').first].join(', '),
-                          ].join(' · ')}',
-                          height: 44,
-                          onTap: () => _useUsual(g)),
+                      child: KButton(
+                        '${g.why}: ${[
+                          if (g.from == GuessFrom.model && g.about.isNotEmpty) g.about,
+                          if (g.people.isNotEmpty) [for (final k in g.people) k == meKey ? 'You' : store.person(k).name.split(' ').first].join(', '),
+                        ].join(', with ')}',
+                        icon: g.from == GuessFrom.model ? Icons.auto_awesome_rounded : Icons.history_rounded,
+                        onTap: () => _useUsual(g),
+                      ),
                     ),
                   ),
-                const SizedBox(height: 4),
                 PeoplePicker(selected: [for (final k in _current.people) if (_with.contains(k) || k == meKey || store.people.containsKey(k)) k], onToggle: _toggle, onAdd: _newPerson),
                 AnimatedSize(
-                  duration: const Duration(milliseconds: 250),
-                  curve: Curves.easeOutCubic,
+                  duration: reduceMotion(context) ? Duration.zero : M.change,
+                  curve: M.out,
                   alignment: Alignment.topCenter,
                   child: !_custom || _with.isEmpty
                       ? const SizedBox(width: double.infinity)
-                      : Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: KCard(
-                            padding: const EdgeInsets.fromLTRB(14, 6, 10, 6),
-                            child: Column(children: [
-                              for (final k in _with)
-                                _AmountRow(
-                                  person: k == meKey ? const Person(meKey, 'You') : store.person(k),
-                                  controller: _fixedFor(k),
-                                  auto: parsed.shares.where((x) => x.person == k).firstOrNull?.paise ?? 0,
-                                ),
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(0, 6, 0, 8),
-                                child: Text('Leave a box empty to share what\'s left equally.', style: body(12, color: K.muted)),
+                      : Inset(
+                          top: 10,
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                            for (final k in _with)
+                              _AmountRow(
+                                person: k == meKey ? const Person(meKey, 'You') : store.person(k),
+                                controller: _fixedFor(k),
+                                auto: parsed.shares.where((x) => x.person == k).firstOrNull?.paise ?? 0,
                               ),
-                            ]),
-                          ),
+                            const SizedBox(height: 4),
+                            Text('Leave a box empty to share what\'s left equally.', style: body(15, color: K.muted)),
+                          ]),
                         ),
                 ),
-                const SizedBox(height: 20),
+                Inset(child: _Preview(parsed: parsed)),
+                const SizedBox(height: 24),
                 if (store.activeAccounts.isNotEmpty) ...[
-                  SectionLabel(_recordOnly || _tag ? 'Paid from' : 'Paying from'),
+                  Inset(child: FieldLabel(_recordOnly || _tag ? 'Paid from' : 'Paying from')),
                   AccountPicker(
                     selected: _account,
                     hide: _hidden,
@@ -731,47 +636,33 @@ class _PaySheetState extends State<PaySheet> {
                     onChanged: (id) => setState(() => _accountId = id),
                   ),
                 ] else if (!_tag)
-                  Pressable(
-                    onTap: () async {
-                      final id = await AccountEditor.open(context);
-                      if (id != null && mounted) setState(() => _accountId = id);
-                    },
-                    semanticLabel: 'Add an account',
-                    child: Row(children: [
-                      const Icon(Icons.add_circle_outline_rounded, size: 18, color: K.lime),
-                      const SizedBox(width: 8),
-                      Flexible(child: Text('Add an account to track what\'s left in it', style: body(13, weight: FontWeight.w500, color: K.lime))),
-                    ]),
-                  ),
-                const SizedBox(height: 16),
-                _Preview(parsed: parsed),
-                if (_toPerson && _hasPersonApp && _paise > Upi.qrShareLimit)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      'Over ₹2,000 GPay can\'t open filled in. Karmify copies the UPI ID and you paste it there.',
-                      style: body(12, color: K.muted, height: 1.4),
+                  Inset(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                        onPressed: () async {
+                          final id = await AccountEditor.open(context);
+                          if (id != null && mounted) setState(() => _accountId = id);
+                        },
+                        icon: const Icon(Icons.add_rounded, size: 20),
+                        label: const Text('Add an account to track its balance'),
+                      ),
                     ),
+                  ),
+                if (_toPerson && _hasPersonApp && _paise > Upi.qrShareLimit)
+                  Inset(
+                    top: 14,
+                    child: const Note(Icons.content_copy_rounded, 'Over ₹2,000 GPay can\'t open filled in. Karmify copies the UPI ID and you paste it there.'),
                   ),
               ],
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Pill(
-                _busy ? 'Working…' : cta,
-                onTap: _busy ? null : _submit,
-                style: PillStyle.lime,
-                height: 58,
-                icon: Icons.arrow_forward_rounded,
-                expand: true,
-              ),
-              if (_toPerson && _hasPersonApp)
-                TextButton(
-                  onPressed: _busy ? null : () => _submit(pick: true),
-                  child: Text('Pay with another app', style: body(14, color: K.muted)),
-                ),
+              KButton(_busy ? 'Working…' : cta, look: Look.primary, big: true, wide: true, onTap: _busy ? null : _submit),
+              if (_toPerson && _hasPersonApp) TextButton(onPressed: _busy ? null : () => _submit(pick: true), child: const Text('Pay with another app', textAlign: TextAlign.center)),
             ]),
           ),
         ]),
@@ -779,253 +670,191 @@ class _PaySheetState extends State<PaySheet> {
     );
   }
 
+  /// Who it goes, or went, to: read from a receipt or QR, or typed in.
+  Widget _payeePart(Store store, Receipt? receipt) {
+    if (_tag) return const SizedBox();
+    if (receipt != null && !_editPayee) {
+      return _Payee(
+        icon: Icons.receipt_long_rounded,
+        name: _payee.text,
+        sub: [if (receipt.at != null) relTime(receipt.at!), if (receipt.reference != null) 'UPI ${receipt.reference}'].join(', '),
+        actions: [KIcon(Icons.edit_outlined, 'Change who you paid', () => setState(() => _editPayee = true))],
+      );
+    }
+    if (_qr case final qr? when !_recordOnly) {
+      final asked = widget.request != null;
+      final shop = asked ? qr.merchant : _shop;
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _Payee(
+          name: qr.name,
+          // Many shops' QRs don't say they are one, so "Person" would be a guess.
+          sub: shop ? '${qr.vpa}, shop' : qr.vpa,
+          actions: [
+            if (!asked) KIcon(Icons.qr_code_scanner_rounded, 'Scan again', _scan),
+            if (!asked) KIcon(Icons.edit_outlined, 'Enter manually', () => setState(() => _qr = null)),
+          ],
+        ),
+        if (!asked && !qr.merchant)
+          TextButton(
+            onPressed: () => store.setShop(qr.vpa, !shop),
+            style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4), foregroundColor: shop ? K.muted : K.accent, alignment: Alignment.centerLeft),
+            child: Text(shop ? 'Marked as a shop. Some banks decline these after the PIN. Undo' : 'Is this a shop? Open any app filled in'),
+          ),
+      ]);
+    }
+    if (_recordOnly && receipt == null) {
+      final past = _payees;
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _Field(controller: _payee, label: 'Paid to', hint: 'Sharma Dhaba'),
+        if (past.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              clipBehavior: Clip.none,
+              child: Row(children: [
+                for (final t in past)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 220), child: KButton(t.counterparty!, onTap: () => _paidTo(t))),
+                  ),
+              ]),
+            ),
+          ),
+        const SizedBox(height: 22),
+        const FieldLabel('When'),
+        _days(),
+      ]);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (!_recordOnly) ...[
+        KButton('Scan a QR', icon: Icons.qr_code_scanner_rounded, big: true, wide: true, onTap: _scan),
+        const SizedBox(height: 18),
+      ],
+      _Field(controller: _vpa, label: _recordOnly ? 'Paid to (UPI ID, optional)' : 'Or type a UPI ID', hint: 'shop@okaxis', code: true),
+      const SizedBox(height: 16),
+      _Field(controller: _payee, label: 'Name (optional)', hint: 'Sharma Dhaba'),
+    ]);
+  }
+
   Widget _days() {
     final now = DateTime.now();
     final yesterday = DateTime(now.year, now.month, now.day - 1);
     final earlier = _day != null && _day != yesterday;
-    return Row(children: [
-      Expanded(child: _SegButton(label: 'Today', on: _day == null, onTap: () => _setDay(now))),
-      const SizedBox(width: 8),
-      Expanded(child: _SegButton(label: 'Yesterday', on: _day == yesterday, onTap: () => _setDay(yesterday))),
-      const SizedBox(width: 8),
-      Expanded(child: _SegButton(label: earlier ? dayLabel(_day!) : 'Earlier…', on: earlier, onTap: _pickDay)),
-    ]);
+    return Segments(
+      options: ['Today', 'Yesterday', earlier ? dayLabel(_day!) : 'Earlier…'],
+      selected: _day == null ? 0 : _day == yesterday ? 1 : 2,
+      onChanged: (i) => i == 0 ? _setDay(now) : i == 1 ? _setDay(yesterday) : _pickDay(),
+    );
   }
 }
 
-/// Who a shared receipt says you paid, with its date and reference.
-class _ReceiptCard extends StatelessWidget {
-  const _ReceiptCard({required this.name, required this.receipt, required this.onEdit});
-  final String name;
-  final Receipt receipt;
-  final VoidCallback onEdit;
+/// Who gets the money, when that was read from a QR or a receipt.
+class _Payee extends StatelessWidget {
+  const _Payee({required this.name, required this.sub, this.icon, this.actions = const []});
+  final String name, sub;
+  final IconData? icon;
+  final List<Widget> actions;
   @override
-  Widget build(BuildContext context) => Rise(
+  Widget build(BuildContext context) => Arrive(
         child: KCard(
-          radius: 20,
-          padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
-          child: Row(children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(color: K.lime, borderRadius: BorderRadius.circular(14)),
-              child: const Icon(Icons.receipt_long_rounded, color: K.bg, size: 22),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(15, weight: FontWeight.w600)),
-                const SizedBox(height: 2),
-                Text(
-                  [
-                    if (receipt.at != null) relTime(receipt.at!),
-                    if (receipt.reference != null) 'UPI ${receipt.reference}',
-                  ].join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: mono(12, weight: FontWeight.w400, color: K.muted),
-                ),
-              ]),
-            ),
-            IconButton(onPressed: onEdit, tooltip: 'Change who you paid', icon: const Icon(Icons.edit_outlined, color: K.muted, size: 20)),
-          ]),
-        ),
-      );
-}
-
-/// The vendor read from a scanned QR.
-class _VendorCard extends StatelessWidget {
-  const _VendorCard({required this.qr, required this.shop, this.onRescan, this.onEdit});
-  final UpiQr qr;
-  final bool shop;
-  final VoidCallback? onRescan;
-  final VoidCallback? onEdit;
-  @override
-  Widget build(BuildContext context) => Rise(
-        child: KCard(
-          radius: 20,
-          padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+          padding: const EdgeInsets.fromLTRB(14, 10, 4, 10),
           child: Row(children: [
             Container(
               width: 44,
               height: 44,
               alignment: Alignment.center,
-              decoration: BoxDecoration(color: K.lime, borderRadius: BorderRadius.circular(14)),
-              child: Text(qr.name.isEmpty ? '?' : qr.name[0].toUpperCase(), style: display(20, color: K.bg)),
+              decoration: BoxDecoration(color: K.chip, borderRadius: BorderRadius.circular(12)),
+              child: icon != null
+                  ? Icon(icon, size: 22, color: K.text)
+                  : Text(name.isEmpty ? '?' : name[0].toUpperCase(), textScaler: TextScaler.noScaling, style: display(24, color: K.text)),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  Flexible(child: Text(qr.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(15, weight: FontWeight.w600))),
-                  // Many shops' QRs don't say they are one, so "Person" would be a guess.
-                  if (shop) ...[
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(color: K.chip, borderRadius: BorderRadius.circular(6)),
-                      child: Text('Shop', style: body(10, weight: FontWeight.w600, color: K.lime)),
-                    ),
-                  ],
-                ]),
-                const SizedBox(height: 2),
-                Text(qr.vpa, maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(12, weight: FontWeight.w400, color: K.muted)),
+                Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(17, weight: FontWeight.w600)),
+                if (sub.isNotEmpty) Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(14, color: K.muted)),
               ]),
             ),
-            if (onRescan != null) IconButton(onPressed: onRescan, tooltip: 'Scan again', icon: const Icon(Icons.qr_code_scanner_rounded, color: K.text, size: 20)),
-            if (onEdit != null) IconButton(onPressed: onEdit, tooltip: 'Enter manually', icon: const Icon(Icons.edit_outlined, color: K.muted, size: 20)),
+            if (actions.isEmpty) const SizedBox(width: 10),
+            ...actions,
           ]),
         ),
       );
 }
 
-class _SegButton extends StatelessWidget {
-  const _SegButton({required this.label, required this.on, required this.onTap});
-  final String label;
-  final bool on;
-  final VoidCallback onTap;
-  @override
-  Widget build(BuildContext context) => Semantics(
-        selected: on,
-        child: Pressable(
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            height: 44,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: on ? K.text : K.surface,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: on ? K.text : K.line),
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(13, weight: FontWeight.w600, color: on ? K.bg : K.text)),
-          ),
-        ),
-      );
-}
-
 class _Field extends StatelessWidget {
-  const _Field({required this.controller, required this.label, required this.hint, this.mono = false, this.focusNode, this.autofocus = false});
+  const _Field({required this.controller, required this.label, required this.hint, this.code = false, this.focusNode, this.autofocus = false});
   final TextEditingController controller;
   final String label;
   final String hint;
-  final bool mono;
+
+  /// A UPI ID rather than words.
+  final bool code;
   final FocusNode? focusNode;
   final bool autofocus;
   @override
-  Widget build(BuildContext context) {
-    final style = mono ? monoStyle(14) : body(15);
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      SectionLabel(label),
-      TextField(
-        controller: controller,
-        focusNode: focusNode,
-        autofocus: autofocus,
-        autocorrect: false,
-        enableSuggestions: !mono,
-        style: style,
-        decoration: InputDecoration(
-          hintText: hint,
-          hintStyle: style.copyWith(color: K.faint),
-          filled: true,
-          fillColor: K.surface,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: K.line2)),
-          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: K.lime)),
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        FieldLabel(label),
+        TextField(
+          controller: controller,
+          focusNode: focusNode,
+          autofocus: autofocus,
+          autocorrect: false,
+          enableSuggestions: !code,
+          keyboardType: code ? TextInputType.emailAddress : TextInputType.text,
+          textCapitalization: code ? TextCapitalization.none : TextCapitalization.sentences,
+          style: body(17),
+          decoration: InputDecoration(hintText: hint),
         ),
-      ),
-    ]);
-  }
+      ]);
 }
 
-TextStyle monoStyle(double size) => mono(size, weight: FontWeight.w400);
-
+/// The split so far, as the coupon it will become: a stub for each person.
 class _Preview extends StatelessWidget {
   const _Preview({required this.parsed});
   final ParsedNote parsed;
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    return KCard(
-      radius: 20,
-      padding: const EdgeInsets.all(14),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Expanded(child: Text(parsed.description, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(15, weight: FontWeight.w600))),
-          Text(parsed.personal ? 'Just you' : 'Split ${parsed.shares.length} ways', style: body(12, color: K.muted)),
-        ]),
-        const SizedBox(height: 12),
-        AnimatedSize(
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.topLeft,
-          child: Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final s in parsed.shares)
-              _Chip(
-                key: ValueKey(s.person),
-                person: s.person == meKey ? Person(meKey, 'You') : store.person(s.person),
-                amount: s.paise,
-                isNew: s.person != meKey && !store.people.containsKey(s.person),
-              ),
-          ]),
-        ),
-        const SizedBox(height: 12),
-        const _Dashed(),
-        const SizedBox(height: 10),
-        Row(children: [
-          Expanded(child: Text('Comes back to you', style: body(13, color: K.muted))),
-          Text(inr(parsed.owedToMe), style: mono(13, color: K.lime)),
-        ]),
-      ]),
-    );
-  }
-}
-
-class _Chip extends StatelessWidget {
-  const _Chip({super.key, required this.person, required this.amount, required this.isNew});
-  final Person person;
-  final Paise amount;
-  final bool isNew;
-  @override
-  Widget build(BuildContext context) {
-    final chip = Container(
-      height: 32,
-      padding: const EdgeInsets.fromLTRB(4, 0, 12, 0),
-      decoration: BoxDecoration(color: K.chip, borderRadius: BorderRadius.circular(16)),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Avatar(person, size: 24),
-        const SizedBox(width: 6),
-        Text(person.name, style: body(13)),
-        const SizedBox(width: 6),
-        Text(inr(amount), style: mono(13, weight: FontWeight.w400, color: K.muted)),
-        if (isNew) ...[const SizedBox(width: 6), Text('new', style: body(11, weight: FontWeight.w600, color: K.lime))],
-      ]),
-    );
-    if (reduceMotion(context)) return chip;
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0.4, end: 1),
-      duration: const Duration(milliseconds: 450),
-      curve: Curves.elasticOut,
-      builder: (_, v, child) => Transform.scale(scale: v, child: Opacity(opacity: ((v - 0.4) / 0.6).clamp(0, 1), child: child)),
-      child: chip,
-    );
-  }
-}
-
-class _Dashed extends StatelessWidget {
-  const _Dashed();
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-        builder: (_, c) => Row(
-          children: List.generate(
-            (c.maxWidth / 6).floor(),
-            (i) => Container(width: 3, height: 1, margin: const EdgeInsets.only(right: 3), color: K.line2),
+    final mine = parsed.shares.where((s) => s.person == meKey).firstOrNull?.paise;
+    final others = [for (final s in parsed.shares) if (s.person != meKey) s];
+    return AnimatedSize(
+      duration: reduceMotion(context) ? Duration.zero : M.change,
+      curve: M.out,
+      alignment: Alignment.topCenter,
+      // A coupon is for getting money back. Paying for just yourself needs none.
+      child: others.isEmpty ? const SizedBox(width: double.infinity) : Padding(padding: const EdgeInsets.only(top: 18), child: Coupon(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+        main: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Beside(
+            side: Text('Split ${parsed.shares.length} ways', style: body(15, color: couponInk)),
+            child: Text(parsed.description, maxLines: tight(context) ? 2 : 1, overflow: TextOverflow.ellipsis, style: body(17, weight: FontWeight.w600)),
           ),
-        ),
-      );
+          const SizedBox(height: 4),
+          Text(
+            mine == null ? '${inr(parsed.owedToMe)} comes back to you' : '${inr(parsed.owedToMe)} comes back, ${inr(mine)} is yours',
+            style: body(15),
+          ),
+        ]),
+        stubs: [
+          for (final s in others)
+            StubRow(
+              key: ValueKey(s.person),
+              lead: Avatar(store.person(s.person), size: 28),
+              amount: inr(s.paise),
+              child: Text(
+                store.people.containsKey(s.person) ? store.person(s.person).name : '${store.person(s.person).name} (new)',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: body(16, weight: FontWeight.w500),
+              ),
+            ),
+        ],
+      )),
+    );
+  }
 }
-
 
 /// Asks for the name of someone new. Null if you change your mind.
 Future<String?> askName(BuildContext context) {
@@ -1033,18 +862,18 @@ Future<String?> askName(BuildContext context) {
   return showDialog<String>(
     context: context,
     builder: (c) => AlertDialog(
-      title: Text('Add someone', style: display(20, weight: FontWeight.w700)),
+      title: const Text('Add someone'),
       content: TextField(
         controller: name,
         autofocus: true,
         textCapitalization: TextCapitalization.words,
-        style: body(15),
+        style: body(17),
         decoration: const InputDecoration(hintText: 'Name'),
         onSubmitted: (v) => Navigator.pop(c, v),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(c), child: Text('Cancel', style: body(14, color: K.muted))),
-        TextButton(onPressed: () => Navigator.pop(c, name.text), child: Text('Add', style: body(14, weight: FontWeight.w700, color: K.lime))),
+        TextButton(onPressed: () => Navigator.pop(c), style: TextButton.styleFrom(foregroundColor: K.muted), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(c, name.text), child: const Text('Add')),
       ],
     ),
   );
@@ -1052,10 +881,16 @@ Future<String?> askName(BuildContext context) {
 
 /// Avatars to tap in and out of a split, most frequent people first.
 class PeoplePicker extends StatelessWidget {
-  const PeoplePicker({super.key, required this.selected, required this.onToggle, required this.onAdd});
+  const PeoplePicker({super.key, required this.selected, required this.onToggle, required this.onAdd, this.me = true, this.inset = 20});
   final List<String> selected;
   final ValueChanged<String> onToggle;
   final VoidCallback onAdd;
+
+  /// Whether you can be picked too.
+  final bool me;
+
+  /// The space at the sides of the screen, which the row scrolls through.
+  final double inset;
 
   @override
   Widget build(BuildContext context) {
@@ -1069,38 +904,36 @@ class PeoplePicker extends StatelessWidget {
         return c != 0 ? c : a.name.compareTo(b.name);
       });
     final people = [
-      const Person(meKey, 'You'),
+      if (me) const Person(meKey, 'You'),
       ...known,
       for (final k in selected)
         if (k != meKey && !store.people.containsKey(k)) store.person(k),
     ];
-    return SizedBox(
-      height: 92,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        clipBehavior: Clip.none,
-        children: [
-          for (final p in people) _PersonToggle(person: p, on: selected.contains(p.key), onTap: () => onToggle(p.key)),
-          Pressable(
-            onTap: onAdd,
-            semanticLabel: 'Add someone new',
-            child: SizedBox(
-              width: 70,
-              child: Column(children: [
-                Container(
-                  width: 54,
-                  height: 54,
-                  margin: const EdgeInsets.only(top: 6),
-                  decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: K.line2, width: 1.5)),
-                  child: const Icon(Icons.add_rounded, color: K.text),
-                ),
-                const SizedBox(height: 6),
-                Text('New', style: body(12, weight: FontWeight.w500, color: K.muted)),
-              ]),
-            ),
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      clipBehavior: inset == 0 ? Clip.none : Clip.hardEdge,
+      padding: EdgeInsets.symmetric(horizontal: math.max(0, inset - 8)),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final p in people) _PersonToggle(person: p, on: selected.contains(p.key), onTap: () => onToggle(p.key)),
+        Pressable(
+          onTap: onAdd,
+          semanticLabel: 'Add someone new',
+          child: SizedBox(
+            width: grown(context, 74),
+            child: Column(children: [
+              Container(
+                width: 52,
+                height: 52,
+                margin: const EdgeInsets.all(3),
+                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: K.edge)),
+                child: Icon(Icons.add_rounded, color: K.text),
+              ),
+              const SizedBox(height: 4),
+              Text('New', style: body(14, weight: FontWeight.w500, color: K.muted)),
+            ]),
           ),
-        ],
-      ),
+        ),
+      ]),
     );
   }
 }
@@ -1117,39 +950,33 @@ class _PersonToggle extends StatelessWidget {
           onTap: onTap,
           semanticLabel: person.name,
           child: SizedBox(
-            width: 70,
+            width: grown(context, 74),
             child: Column(children: [
               Stack(clipBehavior: Clip.none, children: [
                 AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  margin: const EdgeInsets.only(top: 6),
+                  duration: M.change,
                   padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: on ? K.lime : Colors.transparent, width: 2)),
-                  child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 200),
-                    opacity: on ? 1 : .45,
-                    child: Avatar(person, size: 44),
-                  ),
+                  decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: on ? K.accent : Colors.transparent, width: 2.5)),
+                  child: AnimatedOpacity(duration: M.change, opacity: on ? 1 : .62, child: Avatar(person, size: 47)),
                 ),
                 Positioned(
-                  right: 0,
-                  top: 2,
-                  child: AnimatedScale(
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutBack,
-                    scale: on ? 1 : 0,
+                  right: -2,
+                  top: -2,
+                  child: AnimatedOpacity(
+                    duration: M.quick,
+                    opacity: on ? 1 : 0,
                     child: Container(
-                      width: 20,
-                      height: 20,
-                      decoration: BoxDecoration(color: K.lime, shape: BoxShape.circle, border: Border.all(color: K.bg, width: 2)),
-                      child: const Icon(Icons.check_rounded, size: 12, color: K.bg),
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(color: K.accent, shape: BoxShape.circle, border: Border.all(color: K.bg, width: 2)),
+                      child: Icon(Icons.check_rounded, size: 14, color: K.onAccent),
                     ),
                   ),
                 ),
               ]),
               const SizedBox(height: 4),
-              Text(person.name, maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: body(12, weight: on ? FontWeight.w600 : FontWeight.w500, color: on ? K.text : K.muted)),
+              Text(person.name,
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: body(14, weight: on ? FontWeight.w600 : FontWeight.w500, color: on ? K.text : K.muted)),
             ]),
           ),
         ),
@@ -1163,65 +990,30 @@ class _AmountRow extends StatelessWidget {
   final Paise auto;
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(vertical: 5),
         child: Row(children: [
-          Avatar(person, size: 30),
-          const SizedBox(width: 10),
-          Expanded(child: Text(person.name, style: body(14, weight: FontWeight.w600))),
+          Avatar(person, size: 32),
+          const SizedBox(width: 12),
+          Expanded(child: Text(person.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(16, weight: FontWeight.w600))),
+          const SizedBox(width: 12),
           SizedBox(
-            width: 120,
+            width: grown(context, 128),
             child: TextField(
               controller: controller,
               keyboardType: rupeeKeyboard,
               inputFormatters: rupeeInput,
               textAlign: TextAlign.right,
-              style: mono(14, weight: FontWeight.w500),
+              style: figure(17),
               decoration: InputDecoration(
                 isDense: true,
-                prefixIcon: Padding(
-                  padding: const EdgeInsets.only(left: 12, right: 4),
-                  child: Text('₹', style: mono(14, weight: FontWeight.w400, color: K.muted)),
-                ),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+                prefixIcon: Padding(padding: const EdgeInsets.only(left: 12, right: 4), child: Text('₹', style: figure(17, weight: FontWeight.w400, color: K.muted))),
                 prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
                 hintText: (auto / 100).toStringAsFixed(auto % 100 == 0 ? 0 : 2),
-                hintStyle: mono(14, weight: FontWeight.w400, color: K.faint),
-                filled: true,
-                fillColor: K.bg,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: K.line2)),
-                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: K.lime)),
+                hintStyle: figure(17, weight: FontWeight.w400, color: K.faint),
               ),
             ),
           ),
-        ]),
-      );
-}
-
-/// Small two-way switch, e.g. Equally / Custom.
-class _MiniToggle extends StatelessWidget {
-  const _MiniToggle({required this.options, required this.selected, required this.onChanged});
-  final List<String> options;
-  final int selected;
-  final ValueChanged<int> onChanged;
-  @override
-  Widget build(BuildContext context) => Container(
-        height: 34,
-        padding: const EdgeInsets.all(3),
-        margin: const EdgeInsets.only(bottom: 8),
-        decoration: BoxDecoration(color: K.surface, borderRadius: BorderRadius.circular(17), border: Border.all(color: K.line)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          for (final (i, o) in options.indexed)
-            Pressable(
-              onTap: () => onChanged(i),
-              semanticLabel: o,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(color: i == selected ? K.text : Colors.transparent, borderRadius: BorderRadius.circular(14)),
-                child: Text(o, style: body(12, weight: FontWeight.w600, color: i == selected ? K.bg : K.muted)),
-              ),
-            ),
         ]),
       );
 }

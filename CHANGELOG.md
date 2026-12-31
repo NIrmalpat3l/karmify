@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.9.0: A new look
+
+- **Every screen is redesigned.** What friends owe you is a yellow coupon with a
+  stub for each person. The stubs tear off once a payment is saved, and settling
+  up tears off the last one. What you owe is pink. Your payments are lines in a
+  notebook.
+- **Light and dark.** Karmify follows your phone, or choose one in
+  **Accounts > Settings**.
+- **Home says more at a glance:** who owes you how much, what you owe, and what's
+  in your accounts. Your last five payments are right below.
+- **Tabs keep their place** when you switch between them, and Back leads to Home.
+- **Easier to use with large text, a screen reader, or less motion.** Every screen
+  is tested with text at twice the size.
+- New app icon. Its shape follows your wallpaper's colours if you use themed icons.
+- The letters come with the app, so nothing is downloaded to show text.
+
 ## 0.8.1: Money out is money out
 
 - **Fixed: some statements had money out counted as money in.** It happened when a

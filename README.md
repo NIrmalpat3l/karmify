@@ -26,13 +26,13 @@ access** and **Appear on top** let Karmify come back by itself after you pay and
 save the payment without a tap. They show it which app is open, never what's on
 the screen.
 
-> Version 0.8.0. It's signed with a development key: updates install over it,
+> Version 0.9.0. It's signed with a development key: updates install over it,
 > but a future Play Store version would need a fresh install. See
 > [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## How it works
 
-**1. Scan and pay.** Tap the lime button and scan a shop's UPI QR. Karmify reads
+**1. Scan and pay.** Tap the blue button and scan a shop's UPI QR. Karmify reads
 the vendor's name and UPI ID (and the amount, if the QR has one).
 
 **2. Say what it was for and who was in.** Type what it was for, then tap
@@ -70,7 +70,7 @@ Payments without a PIN, such as fingerprint or UPI Lite, are asked about.
 else, tap **Add payment** on Home. Pick a place you've paid before and Karmify
 fills in how you usually split there.
 
-**5. Or bring in the whole month.** Tap **Import statement** on Home and choose the
+**5. Or bring in the whole month.** Tap **Import** on Home and choose the
 PDF statement from your bank, credit card, Google Pay, PhonePe or Paytm (or share
 the PDF to Karmify). It reads every payment and works out who each one was for:
 - Names you typed in the UPI note: "dinner rahul amit" is split three ways. Names
@@ -138,6 +138,13 @@ flutter test                     # downloads a PDF library the first time
 flutter run                      # on a connected phone with USB debugging
 flutter build apk --release --split-per-abi
 ```
+
+`flutter test test/screens_test.dart` opens every screen in light, dark, on a small
+phone and with text at twice the size. Set `KARMIFY_SHOTS` to a folder to save a
+picture of each.
+
+The typeface is [Anek](https://github.com/EkType/Anek) by Ek Type, cut down to the
+letters Karmify uses, under the [SIL Open Font License](app/fonts/OFL.txt).
 
 ```
 app/        Flutter app

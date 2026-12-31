@@ -8,15 +8,16 @@ import 'package:karmify/data/models.dart';
 import 'package:karmify/data/store.dart';
 import 'package:karmify/platform/upi.dart';
 import 'package:karmify/ui/done_screen.dart';
-import 'package:karmify/ui/theme.dart';
 import 'package:karmify/ui/waiting_screen.dart';
 import 'package:karmify/ui/widgets.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'support.dart';
+
 const gpay = UpiApp('com.google.android.apps.nbu.paisa.user', 'GPay', null);
 
 void main() {
-  setUpAll(() => plainFonts = true);
+  setUpAll(loadFonts);
 
   late Store store;
   late Directory dir;

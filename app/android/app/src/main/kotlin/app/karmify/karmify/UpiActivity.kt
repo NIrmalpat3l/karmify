@@ -1,6 +1,7 @@
 package app.karmify.karmify
 
 import android.Manifest
+import android.app.UiModeManager
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -189,6 +190,16 @@ abstract class UpiActivity : FlutterActivity() {
                 "returnAccess" -> result.success(mapOf(
                     "screens" to ReturnWatch.canSeeScreens(this),
                     "front" to ReturnWatch.canComeForward(this)))
+                "setNight" -> {
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        getSystemService(UiModeManager::class.java).setApplicationNightMode(when (call.argument<String>("mode")) {
+                            "light" -> UiModeManager.MODE_NIGHT_NO
+                            "dark" -> UiModeManager.MODE_NIGHT_YES
+                            else -> UiModeManager.MODE_NIGHT_AUTO
+                        })
+                    }
+                    result.success(null)
+                }
                 "openSetting" -> result.success(openSetting(call.argument<String>("which")))
                 "sendQr" -> {
                     val uri = call.argument<String>("uri")

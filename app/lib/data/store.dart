@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/services.dart';
 import 'package:sqflite/sqflite.dart' show ConflictAlgorithm;
 
@@ -48,6 +49,14 @@ class Store extends ChangeNotifier {
   /// UPI IDs you said belong to a shop, though their QR doesn't say so.
   Set<String> shops = const {};
   String? lastUpiApp; // package name of the app used last time
+
+  /// Light, dark, or whatever the phone uses.
+  final appearance = ValueNotifier(ThemeMode.system);
+
+  Future<void> setAppearance(ThemeMode mode) async {
+    await _db.setMeta('appearance', mode == ThemeMode.system ? null : mode.name);
+    appearance.value = mode;
+  }
 
   static Future<Store> open() async {
     final s = Store._(await AppDb.open());
@@ -250,6 +259,7 @@ class Store extends ChangeNotifier {
     // Unless it changed meanwhile: what was read is old then.
     if (edits == _waitingEdits) waiting = saved;
     lastUpiApp = await _db.meta('last_upi_app');
+    appearance.value = ThemeMode.values.asNameMap()[await _db.meta('appearance')] ?? ThemeMode.system;
     notifyListeners();
   }
 
@@ -892,7 +902,9 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> wipe() async {
+    final look = appearance.value;
     await _db.wipe();
+    await setAppearance(look); // how it looks isn't your data
     await _reload();
   }
 }

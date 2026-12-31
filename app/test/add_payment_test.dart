@@ -7,18 +7,19 @@ import 'package:karmify/core/categories.dart';
 import 'package:karmify/data/models.dart';
 import 'package:karmify/data/store.dart';
 import 'package:karmify/ui/home_screen.dart';
-import 'package:karmify/ui/theme.dart';
 import 'package:karmify/ui/widgets.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'support.dart';
+
 void main() {
+  setUpAll(loadFonts);
   late Store store;
   var model = 'none';
   final prompts = <String>[];
   final now = DateTime.now();
   DateTime day(int ago) => DateTime(now.year, now.month, now.day - ago);
 
-  setUpAll(() => plainFonts = true);
   setUp(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     model = 'none';
@@ -66,8 +67,8 @@ void main() {
     await t.enterText(find.byType(TextField).at(0), '450');
     await t.enterText(find.byType(TextField).at(1), 'sha');
     await settle(t);
-    expect(find.widgetWithText(Pill, 'Tapri'), findsNothing);
-    await t.tap(find.widgetWithText(Pill, 'Sharma Dhaba'));
+    expect(find.widgetWithText(KButton, 'Tapri'), findsNothing);
+    await t.tap(find.widgetWithText(KButton, 'Sharma Dhaba'));
     await settle(t);
     await t.scrollUntilVisible(find.text('Split 2 ways'), 100, scrollable: find.byType(Scrollable).first);
     await t.scrollUntilVisible(find.text('Yesterday'), -100, scrollable: find.byType(Scrollable).first);
@@ -104,13 +105,10 @@ void main() {
     await t.scrollUntilVisible(guess, 100, scrollable: find.byType(Scrollable).first);
     // One place in the examples isn't enough to say who shared it.
     expect(find.text('AI guess: movie'), findsOneWidget);
-    await t.scrollUntilVisible(find.text('Just you'), 100, scrollable: find.byType(Scrollable).first);
-    expect(find.text('Untitled payment'), findsOneWidget, reason: 'not filled in by itself');
-    await t.scrollUntilVisible(guess, -100, scrollable: find.byType(Scrollable).first);
+    expect(find.widgetWithText(TextField, 'movie'), findsNothing, reason: 'not filled in by itself');
     await t.tap(guess);
     await settle(t);
-    await t.scrollUntilVisible(find.text('Just you'), 100, scrollable: find.byType(Scrollable).first);
-    expect(find.text('movie'), findsWidgets);
+    expect(find.widgetWithText(TextField, 'movie'), findsOneWidget);
   });
 
   testWidgets('fits a small phone with large text', (t) async {

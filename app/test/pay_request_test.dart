@@ -8,18 +8,19 @@ import 'package:karmify/data/models.dart';
 import 'package:karmify/data/store.dart';
 import 'package:karmify/platform/upi.dart';
 import 'package:karmify/ui/pay_request_screen.dart';
-import 'package:karmify/ui/theme.dart';
 import 'package:karmify/ui/waiting_screen.dart';
 import 'package:karmify/ui/widgets.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'waiting_screen_test.dart' show comeBack, leave, settle;
 
+import 'support.dart' show loadFonts;
+
 /// A made-up shop's checkout link, signed and with fields Karmify doesn't know.
 const link = 'upi://pay?pa=shop.test@okbank&pn=Test%20Foods&tr=ORDER1&am=249.00&cu=INR&mc=5812&mode=04&orgid=000000&sign=abc%2Bd%2F==';
 
 void main() {
-  setUpAll(() => plainFonts = true);
+  setUpAll(loadFonts);
 
   late Store store;
   late List<MethodCall> calls;
@@ -76,7 +77,7 @@ void main() {
   }
 
   Future<void> payWithSuper(WidgetTester tester) async {
-    await tester.tap(find.text('Pay ₹249 with UPI app'));
+    await tester.tap(find.text('Pay ₹249 with a UPI app'));
     await settle(tester);
     await tester.tap(find.text('Super'));
     await settle(tester);
@@ -182,7 +183,7 @@ void main() {
     answer = () => Completer<Object?>().future;
     await tester.enterText(find.byType(TextField).first, '80');
     await tester.pump();
-    await tester.tap(find.text('Pay ₹80 with UPI app'));
+    await tester.tap(find.text('Pay ₹80 with a UPI app'));
     await settle(tester);
     await tester.tap(find.text('Super'));
     await settle(tester);
@@ -191,8 +192,8 @@ void main() {
 
   testWidgets('a personal ID is not called a shop', (tester) async {
     await open(tester, uri: 'upi://pay?pa=9876543210@ybl&pn=Test&am=249');
-    expect(find.text('Shop'), findsNothing);
-    expect(find.text('Pay ₹249 with UPI app'), findsOneWidget);
+    expect(find.textContaining(', shop'), findsNothing);
+    expect(find.text('Pay ₹249 with a UPI app'), findsOneWidget);
   });
 
   group('after Android closed the checkout window', () {
@@ -241,13 +242,13 @@ void main() {
     await payWithSuper(tester);
     expect(of('finishRequest'), isEmpty);
     expect(find.byType(WaitingScreen), findsNothing);
-    expect(find.text('Pay ₹249 with UPI app'), findsOneWidget);
+    expect(find.text('Pay ₹249 with a UPI app'), findsOneWidget);
     expect(store.waiting, isEmpty);
   });
 
   testWidgets('closing it goes back without paying', (tester) async {
     await open(tester);
-    await tester.tap(find.bySemanticsLabel('Close'));
+    await tester.tap(find.byTooltip('Close'));
     await settle(tester);
     expect(of('finishRequest').length, 1);
     expect(of('pay'), isEmpty);

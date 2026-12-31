@@ -15,6 +15,7 @@ import '../platform/phone_model.dart';
 import '../platform/statement_files.dart';
 import 'accounts_screen.dart';
 import 'category_ui.dart';
+import 'coupon.dart';
 import 'pay_sheet.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -187,25 +188,24 @@ class _ImportScreenState extends State<ImportScreen> {
     final store = StoreScope.read(context);
     final s = _statement!;
     final fresh = _newAccount(s, store);
-    final a = await showModalBottomSheet<Account>(
-      context: context,
-      backgroundColor: K.surface,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (c) => SafeArea(
-        child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(20, 20, 20, 16), children: [
-          Text('Which account is this?', style: display(22, weight: FontWeight.w700)),
+    final a = await showKSheet<Account>(
+      context,
+      Builder(
+        builder: (c) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('Which account is this?', style: display(28)),
           const SizedBox(height: 10),
           for (final a in [for (final a in store.activeAccounts) if (a.kind != AccountKind.cash) a, fresh])
             Pressable(
               onTap: () => Navigator.pop(c, a),
               child: Container(
-                constraints: const BoxConstraints(minHeight: 60),
-                decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: K.chip))),
+                constraints: const BoxConstraints(minHeight: 64),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                decoration: BoxDecoration(border: Border(bottom: BorderSide(color: K.rule))),
                 child: Row(children: [
-                  AccountBadge(a, size: 36),
-                  const SizedBox(width: 12),
-                  Expanded(child: Text(a.id == null ? 'Add ${a.label} as a new account' : a.label, style: body(15, weight: FontWeight.w600))),
-                  if (a.id != null && a.id == _import?.account.id || a.id == null && _import?.account.id == null) const Icon(Icons.check_rounded, color: K.lime),
+                  AccountBadge(a),
+                  const SizedBox(width: 14),
+                  Expanded(child: Text(a.id == null ? 'Add ${a.label} as a new account' : a.label, style: body(17, weight: FontWeight.w600))),
+                  if (a.id != null && a.id == _import?.account.id || a.id == null && _import?.account.id == null) Icon(Icons.check_rounded, color: K.accent),
                 ]),
               ),
             ),
@@ -297,18 +297,14 @@ class _ImportScreenState extends State<ImportScreen> {
 
   Future<bool> _mayLeave() async {
     if (_step != _Step.review || !_import!.items.any((i) => i.byYou)) return true;
-    return await showDialog<bool>(
-          context: context,
-          builder: (c) => AlertDialog(
-            title: Text('Leave without saving?', style: display(20, weight: FontWeight.w700)),
-            content: Text('Your answers for this statement will be lost.', style: body(14, color: K.muted)),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(c, false), child: Text('Stay', style: body(14, weight: FontWeight.w700, color: K.lime))),
-              TextButton(onPressed: () => Navigator.pop(c, true), child: Text('Leave', style: body(14, color: K.coral))),
-            ],
-          ),
-        ) ==
-        true;
+    return askFirst(
+      context,
+      title: 'Leave without saving?',
+      text: 'Your answers for this statement will be lost.',
+      yes: 'Leave',
+      no: 'Stay',
+      danger: true,
+    );
   }
 
   @override
@@ -321,16 +317,13 @@ class _ImportScreenState extends State<ImportScreen> {
         },
         child: Scaffold(
           body: SafeArea(
+            // The bar at the end of the list colours that part itself.
+            bottom: _step != _Step.review,
             child: Column(children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-                child: Row(children: [
-                  RoundIconButton(icon: _step == _Step.done ? Icons.close_rounded : Icons.arrow_back_rounded, label: 'Back', onTap: () => Navigator.maybePop(context)),
-                ]),
-              ),
+              TopBar(close: _step == _Step.done),
               Expanded(
                 child: AnimatedSwitcher(
-                  duration: Duration(milliseconds: reduceMotion(context) ? 0 : 250),
+                  duration: M.change,
                   child: KeyedSubtree(
                     key: ValueKey(_step),
                     child: switch (_step) {
@@ -349,58 +342,53 @@ class _ImportScreenState extends State<ImportScreen> {
         ),
       );
 
-  Widget _locked() => ListView(padding: const EdgeInsets.fromLTRB(20, 12, 20, 28), children: [
-        Text('This PDF is locked', style: display(30)),
+  Widget _locked() => ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 28), children: [
+        Text('This PDF is locked', style: display(34, weight: FontWeight.w800)),
         const SizedBox(height: 8),
-        Text('Banks lock statements with a password. The email it came with says what yours is.', style: body(14, color: K.muted, height: 1.45)),
-        const SizedBox(height: 20),
+        Text('Banks lock statements with a password. The email it came with says what yours is.', style: body(17, color: K.muted, height: 1.4)),
+        const SizedBox(height: 22),
+        const FieldLabel('PDF password'),
         TextField(
           controller: _password,
           autofocus: true,
           obscureText: !_show,
           enableSuggestions: false,
           autocorrect: false,
-          style: mono(17),
+          style: body(18, weight: FontWeight.w600),
           onSubmitted: (_) => _unlock(),
           decoration: InputDecoration(
-            hintText: 'PDF password',
-            hintStyle: body(15, color: K.faint),
             errorText: _wrong ? 'That password didn\'t open it' : null,
-            errorStyle: body(13, color: K.coral),
-            filled: true,
-            fillColor: K.surface,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
             suffixIcon: IconButton(
               tooltip: _show ? 'Hide' : 'Show',
               icon: Icon(_show ? Icons.visibility_off_outlined : Icons.visibility_outlined, color: K.muted),
               onPressed: () => setState(() => _show = !_show),
             ),
-            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: K.line2)),
-            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: K.lime)),
-            errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: K.coral)),
-            focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: K.coral)),
           ),
         ),
         const SizedBox(height: 14),
-        KCard(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Usually it is', style: body(13, weight: FontWeight.w600)),
-            const SizedBox(height: 6),
-            Text('HDFC: your Customer ID\nSBI: last 5 digits of your mobile number, then your date of birth as DDMMYY', style: body(13, color: K.muted, height: 1.5)),
+        Text.rich(
+          TextSpan(children: [
+            TextSpan(text: 'HDFC', style: body(16, weight: FontWeight.w600)),
+            const TextSpan(text: '  your Customer ID\n'),
+            TextSpan(text: 'SBI', style: body(16, weight: FontWeight.w600)),
+            const TextSpan(text: '  last 5 digits of your mobile number, then your date of birth as DDMMYY'),
+          ]),
+          style: body(16, color: K.muted, height: 1.45),
+        ),
+        const SizedBox(height: 14),
+        MergeSemantics(
+          child: Row(children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Remember it', style: body(17, weight: FontWeight.w600)),
+                Text('Encrypted, on this phone only', style: body(15, color: K.muted)),
+              ]),
+            ),
+            Switch(value: _keep, onChanged: (v) => setState(() => _keep = v)),
           ]),
         ),
-        const SizedBox(height: 6),
-        Row(children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Remember it', style: body(15, weight: FontWeight.w600)),
-              Text('Encrypted, on this phone only', style: body(12, color: K.muted)),
-            ]),
-          ),
-          Switch(value: _keep, activeThumbColor: K.bg, activeTrackColor: K.lime, onChanged: (v) => setState(() => _keep = v)),
-        ]),
-        const SizedBox(height: 16),
-        Pill('Open statement', style: PillStyle.lime, height: 56, expand: true, onTap: _unlock),
+        const SizedBox(height: 20),
+        KButton('Open statement', look: Look.primary, big: true, wide: true, onTap: _unlock),
       ]);
 
   Widget _reviewList() {
@@ -413,57 +401,65 @@ class _ImportScreenState extends State<ImportScreen> {
 
     return Column(children: [
       Expanded(
-        child: ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 24), children: [
-          Text(_range(first, last), style: body(13, color: K.muted)),
-          const SizedBox(height: 2),
-          Pressable(
-            onTap: _changeAccount,
-            semanticLabel: 'For ${imp.account.label}. Change account',
-            child: Row(children: [
-              Flexible(child: Text(imp.account.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: display(30))),
-              const SizedBox(width: 6),
-              const Icon(Icons.expand_more_rounded, color: K.muted),
-              if (imp.account.id == null) ...[const SizedBox(width: 6), const _Tag('New account')],
+        child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+          Inset(
+            child: Pressable(
+              onTap: _changeAccount,
+              semanticLabel: 'For ${imp.account.label}. Change account',
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Row(children: [
+                  Flexible(child: Text(imp.account.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: display(34, weight: FontWeight.w800))),
+                  const SizedBox(width: 4),
+                  Icon(Icons.expand_more_rounded, color: K.muted),
+                ]),
+              ),
+            ),
+          ),
+          Inset(
+            child: Wrap(spacing: 10, children: [
+              Text(_range(first, last), style: body(16, color: K.muted)),
+              if (imp.account.id == null) Text('New account', style: body(16, weight: FontWeight.w600, color: K.accent)),
             ]),
           ),
-          const SizedBox(height: 14),
-          _Trust(s, imp),
-          if (imp.fixes > 0) ...[
-            const SizedBox(height: 10),
-            _Note(Icons.build_circle_outlined, '${imp.fixes} ${imp.fixes == 1 ? 'payment was' : 'payments were'} saved the wrong way round before. Saving puts ${imp.fixes == 1 ? 'it' : 'them'} right.'),
-          ],
-          if (imp.corrected != null) ...[
-            const SizedBox(height: 10),
-            const _Note(Icons.account_balance_outlined, 'Karmify had this down as a credit card. Saving makes it a bank account.'),
-          ],
-          if (imp.newAccounts.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            _Note(Icons.account_balance_outlined, 'Some were paid from ${_and([for (final a in imp.newAccounts.values) a.label])}. Saving adds ${imp.newAccounts.length == 1 ? 'that account' : 'those accounts'} too.'),
-          ],
-          if (questions.isNotEmpty) ...[
-            const SizedBox(height: 26),
-            Text('Who was this for?', style: display(22, weight: FontWeight.w700)),
-            const SizedBox(height: 4),
-            _ModelLine(status: _model, asked: _asked, toAsk: _toAsk, downloading: _downloading, onDownload: _getModel),
-            if (imp.suggested > 1) ...[
-              const SizedBox(height: 10),
-              Pill('Use all ${imp.suggested} suggestions', style: PillStyle.lime, icon: Icons.done_all_rounded, height: 48, expand: true, onTap: () {
-                HapticFeedback.selectionClick();
-                imp.acceptSuggestions();
-              }),
-            ],
-            const SizedBox(height: 10),
-            for (final q in questions.take(40)) ...[
-              _Question(key: ValueKey(q.first.key), group: q, import: imp, onEdit: () => _edit(q)),
-              const SizedBox(height: 10),
-            ],
-            if (questions.length > 40) Text('+${questions.length - 40} more after these', style: body(13, color: K.muted)),
-            if (untouched > 1)
-              Pill('The other $untouched were just me', style: PillStyle.ghost, height: 48, expand: true,
-                  onTap: () => imp.justMe([for (final q in imp.questions) if (q.first.guess == null) q])),
-          ],
-          if (filled.isNotEmpty) ...[
-            const SizedBox(height: 26),
+          Inset(top: 18, child: _Trust(s, imp)),
+          if (imp.fixes > 0)
+            Inset(
+              top: 14,
+              child: Note(Icons.build_circle_outlined, '${imp.fixes} ${imp.fixes == 1 ? 'payment was' : 'payments were'} saved the wrong way round before. Saving puts ${imp.fixes == 1 ? 'it' : 'them'} right.'),
+            ),
+          if (imp.corrected != null)
+            const Inset(top: 14, child: Note(Icons.account_balance_outlined, 'Karmify had this down as a credit card. Saving makes it a bank account.')),
+          if (imp.newAccounts.isNotEmpty)
+            Inset(
+              top: 14,
+              child: Note(Icons.account_balance_outlined, 'Some were paid from ${_and([for (final a in imp.newAccounts.values) a.label])}. Saving adds ${imp.newAccounts.length == 1 ? 'that account' : 'those accounts'} too.'),
+            ),
+          if (questions.isNotEmpty)
+            Inset(
+              top: 26,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text('Who was this for?', style: display(28)),
+                const SizedBox(height: 4),
+                _ModelLine(status: _model, asked: _asked, toAsk: _toAsk, downloading: _downloading, onDownload: _getModel),
+                if (imp.suggested > 1) ...[
+                  const SizedBox(height: 14),
+                  KButton('Use all ${imp.suggested} suggestions', look: Look.primary, icon: Icons.done_all_rounded, wide: true, onTap: () {
+                    HapticFeedback.selectionClick();
+                    imp.acceptSuggestions();
+                  }),
+                ],
+                const SizedBox(height: 14),
+                for (final q in questions.take(40)) ...[
+                  _Question(key: ValueKey(q.first.key), group: q, import: imp, onEdit: () => _edit(q)),
+                  const SizedBox(height: 12),
+                ],
+                if (questions.length > 40) Text('${questions.length - 40} more after these', style: body(15, color: K.muted)),
+                if (untouched > 1)
+                  KButton('The other $untouched were just me', wide: true, onTap: () => imp.justMe([for (final q in imp.questions) if (q.first.guess == null) q])),
+              ]),
+            ),
+          if (filled.isNotEmpty)
             _Fold(
               title: 'Sorted',
               count: filled.length,
@@ -471,43 +467,38 @@ class _ImportScreenState extends State<ImportScreen> {
               open: filled.length <= 8 || questions.isEmpty,
               children: [for (final i in filled) _Line(i, onTap: () => _edit([i]))],
             ),
-          ],
-          if (moneyIn.isNotEmpty) ...[
-            const SizedBox(height: 18),
+          if (moneyIn.isNotEmpty)
             _Fold(
               title: 'Money in',
               count: moneyIn.length,
-              hint: 'Tap if a friend paid you back',
+              hint: 'Tap one if a friend paid you back',
               open: moneyIn.length <= 6,
               children: [for (final i in moneyIn) _Line(i, onTap: () => _editMoneyIn(i))],
             ),
-          ],
-          if (known.isNotEmpty) ...[
-            const SizedBox(height: 18),
+          if (known.isNotEmpty)
             _Fold(
               title: 'Already in Karmify',
               count: known.length,
               hint: 'Not added again',
               open: false,
-              children: [for (final i in known) _Line(i, onTap: imp.canTurn(i) ? () => _bottomSheet(_KnownSheet(item: i, import: imp)) : null)],
+              children: [for (final i in known) _Line(i, onTap: imp.canTurn(i) ? () => showKSheet<void>(context, _KnownSheet(item: i, import: imp)) : null)],
             ),
-          ],
         ]),
       ),
       Container(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-        decoration: const BoxDecoration(color: K.bg, border: Border(top: BorderSide(color: K.row))),
+        padding: EdgeInsets.fromLTRB(20, 12, 20, 12 + MediaQuery.paddingOf(context).bottom),
+        decoration: BoxDecoration(color: K.surface, border: Border(top: BorderSide(color: K.rule))),
         child: Column(children: [
           if (imp.unsorted > 0)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: Text('${imp.unsorted} without an answer will wait on Home', style: body(13, color: K.muted)),
+              child: Text('${imp.unsorted} without an answer will wait on Home', textAlign: TextAlign.center, style: body(15, color: K.muted)),
             ),
-          Pill(
+          KButton(
             fix > 0 ? (n > 0 ? 'Save $n and fix $fix' : 'Fix $fix ${fix == 1 ? 'payment' : 'payments'}') : n > 0 ? 'Save $n ${n == 1 ? 'payment' : 'payments'}' : more > 0 ? 'Update $more ${more == 1 ? 'payment' : 'payments'}' : 'Nothing new in this statement',
-            style: PillStyle.lime,
-            height: 56,
-            expand: true,
+            look: Look.primary,
+            big: true,
+            wide: true,
             onTap: _saving || n + more + fix == 0 ? null : _save,
           ),
         ]),
@@ -515,25 +506,11 @@ class _ImportScreenState extends State<ImportScreen> {
     ]);
   }
 
-  Future<void> _edit(List<ImportItem> group) => _bottomSheet(_AnswerSheet(group: group, import: _import!));
-  Future<void> _editMoneyIn(ImportItem i) => _bottomSheet(_MoneyInSheet(item: i, import: _import!));
-
-  Future<void> _bottomSheet(Widget child) => showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
-        backgroundColor: K.surface,
-        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-        builder: (c) => Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(c).bottom),
-          child: SafeArea(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(20, 20, 20, 16), child: child)),
-        ),
-      );
+  Future<void> _edit(List<ImportItem> group) => showKSheet<void>(context, _AnswerSheet(group: group, import: _import!));
+  Future<void> _editMoneyIn(ImportItem i) => showKSheet<void>(context, _MoneyInSheet(item: i, import: _import!));
 }
 
-const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-String _day(DateTime d) => '${d.day} ${_months[d.month - 1]}';
-String _range(DateTime a, DateTime b) => a == b ? _day(a) : a.month == b.month && a.year == b.year ? '${a.day} – ${_day(b)} ${b.year}' : '${_day(a)} – ${_day(b)} ${b.year}';
+String _range(DateTime a, DateTime b) => a == b ? shortDay(a) : a.month == b.month && a.year == b.year ? '${a.day} – ${shortDay(b)} ${b.year}' : '${shortDay(a)} – ${shortDay(b)} ${b.year}';
 
 /// "You, Rahul, Amit", or "Just me".
 String _names(Store store, List<String> people) => people.every((k) => k == meKey)
@@ -560,56 +537,31 @@ class _Choose extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget step(IconData icon, String title, String sub) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Container(
-              width: 42,
-              height: 42,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(color: K.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: K.line)),
-              child: Icon(icon, size: 19, color: K.lime),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: body(15, weight: FontWeight.w600)),
-                const SizedBox(height: 2),
-                Text(sub, style: body(13, color: K.muted, height: 1.4)),
-              ]),
-            ),
+    Widget step(int n, String title, String sub) => MarginRow(
+          margin: Text('$n', style: display(28, color: K.muted)),
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: body(17, weight: FontWeight.w600)),
+            const SizedBox(height: 2),
+            Text(sub, style: body(15, color: K.muted, height: 1.35)),
           ]),
         );
     return Column(children: [
       Expanded(
-        child: ListView(padding: const EdgeInsets.fromLTRB(20, 12, 20, 20), children: [
-          Rise(child: Text('Bring in a whole month at once', style: display(34))),
-          const SizedBox(height: 14),
-          Rise(
-            delay: stagger(1, stepMs: 60),
-            child: Column(children: [
-              step(Icons.picture_as_pdf_outlined, 'Choose your statement', 'The PDF from your bank\'s app, website or email, or the one from Google Pay, PhonePe or Paytm. Credit cards work too.'),
-              step(Icons.auto_awesome_rounded, 'Karmify fills in what it can', 'Names you typed in the UPI note, and people you usually split with at each place.'),
-              step(Icons.touch_app_outlined, 'You tap who the rest were for', 'One tap covers every payment to the same place.'),
-            ]),
-          ),
-          const SizedBox(height: 14),
-          Rise(
-            delay: stagger(2, stepMs: 60),
-            child: Row(children: [
-              const Icon(Icons.lock_outline_rounded, size: 16, color: K.muted),
-              const SizedBox(width: 8),
-              Expanded(child: Text('Read on this phone. The PDF isn\'t uploaded anywhere.', style: body(13, color: K.muted))),
-            ]),
-          ),
+        child: ListView(padding: const EdgeInsets.only(top: 8, bottom: 20), children: [
+          Inset(bottom: 14, child: Text('Bring in a whole month at once', style: display(34, weight: FontWeight.w800))),
+          step(1, 'Choose your statement', 'The PDF from your bank\'s app, website or email, or the one from Google Pay, PhonePe or Paytm. Credit cards work too.'),
+          step(2, 'Karmify fills in what it can', 'Names you typed in the UPI note, and people you usually split with at each place.'),
+          step(3, 'You tap who the rest were for', 'One tap covers every payment to the same place.'),
+          const Inset(top: 18, child: Note(Icons.lock_outline_rounded, 'Read on this phone. The PDF isn\'t uploaded anywhere.')),
         ]),
       ),
       Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
         child: Column(children: [
-          Pill('Choose PDF', style: PillStyle.lime, height: 56, expand: true, onTap: onPick),
+          KButton('Choose PDF', look: Look.primary, big: true, wide: true, onTap: onPick),
           const SizedBox(height: 10),
-          Text('Or open the PDF anywhere, tap Share and pick Karmify', textAlign: TextAlign.center, style: body(13, color: K.muted)),
+          Text('Or open the PDF anywhere, tap Share and pick Karmify.', textAlign: TextAlign.center, style: body(15, color: K.muted)),
         ]),
       ),
     ]);
@@ -620,13 +572,17 @@ class _Reading extends StatelessWidget {
   const _Reading({required this.page, required this.pages});
   final int page, pages;
   @override
-  Widget build(BuildContext context) => Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const SizedBox(width: 34, height: 34, child: CircularProgressIndicator(color: K.lime, strokeWidth: 3)),
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Semantics(liveRegion: true, child: Text('Reading your statement', style: display(34, weight: FontWeight.w800))),
           const SizedBox(height: 18),
-          Text('Reading your statement', style: body(16, weight: FontWeight.w600)),
-          const SizedBox(height: 4),
-          Text(pages > 1 ? 'Page $page of $pages' : ' ', style: mono(12, weight: FontWeight.w400, color: K.muted)),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(minHeight: 8, value: pages > 1 ? page / pages : null),
+          ),
+          const SizedBox(height: 10),
+          Text(pages > 1 ? 'Page $page of $pages' : ' ', style: figure(16, weight: FontWeight.w400, color: K.muted)),
         ]),
       );
 }
@@ -636,24 +592,13 @@ class _Failed extends StatelessWidget {
   final String problem;
   final VoidCallback onPick;
   @override
-  Widget build(BuildContext context) => ListView(padding: const EdgeInsets.fromLTRB(20, 12, 20, 28), children: [
-        Text('Couldn\'t read that one', style: display(30)),
-        const SizedBox(height: 8),
-        Text(problem, style: body(15, color: K.muted, height: 1.45)),
-        const SizedBox(height: 20),
-        Pill('Choose another PDF', style: PillStyle.lime, height: 56, expand: true, onTap: onPick),
+  Widget build(BuildContext context) => ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 28), children: [
+        Text('Couldn\'t read that one', style: display(34, weight: FontWeight.w800)),
+        const SizedBox(height: 10),
+        Text(problem, style: body(17, color: K.muted, height: 1.4)),
+        const SizedBox(height: 24),
+        KButton('Choose another PDF', look: Look.primary, big: true, wide: true, onTap: onPick),
       ]);
-}
-
-class _Tag extends StatelessWidget {
-  const _Tag(this.text);
-  final String text;
-  @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(color: K.chip, borderRadius: BorderRadius.circular(8)),
-        child: Text(text, style: body(11, weight: FontWeight.w600, color: K.muted)),
-      );
 }
 
 /// Whether what was read can be relied on, checked against the bank's own
@@ -671,25 +616,24 @@ class _Trust extends StatelessWidget {
     final unsure = imp.items.where((i) => !i.row.sure && !i.byYou).length;
     final proven = !imp.anyTurned && (s.addsUp || (s.totalsSeen && unsure == 0));
     final (IconData icon, Color color, String title, String sub) = wrong > 0
-        ? (Icons.error_outline_rounded, K.coral, '$wrong ${wrong == 1 ? 'line doesn\'t' : 'lines don\'t'} add up', 'Compare the payments with your PDF before saving')
+        ? (Icons.error_outline_rounded, K.bad, '$wrong ${wrong == 1 ? 'line doesn\'t' : 'lines don\'t'} add up', 'Compare the payments with your PDF before saving')
         : proven
-            ? (Icons.verified_outlined, K.lime, 'All $n lines read', !s.addsUp ? 'They add up to the totals on the statement' : s.closingSeen ? 'They add up to your bank\'s closing balance of ${inr(s.rows.last.balance!)}' : 'They add up to ${inr(s.rows.last.balance!)}. Check that\'s your closing balance')
+            ? (Icons.verified_outlined, K.good, 'All $n lines read', !s.addsUp ? 'They add up to the totals on the statement' : s.closingSeen ? 'They add up to your bank\'s closing balance of ${inr(s.rows.last.balance!)}' : 'They add up to ${inr(s.rows.last.balance!)}. Check that\'s your closing balance')
             : unsure > 0
-                ? (Icons.help_outline_rounded, K.coral, 'Money in or out?', 'This statement doesn\'t say for $unsure ${unsure == 1 ? 'line' : 'lines'}, so check ${unsure == 1 ? 'it' : 'them'} before saving')
-                : (Icons.info_outline_rounded, K.blue, '$n ${n == 1 ? 'line' : 'lines'} read', '${inr(spent)} out, ${inr(got)} in. ${s.card ? 'Check it against your card bill' : 'Check that this looks right'}');
+                ? (Icons.help_outline_rounded, K.bad, 'Money in or out?', 'This statement doesn\'t say for $unsure ${unsure == 1 ? 'line' : 'lines'}, so check ${unsure == 1 ? 'it' : 'them'} before saving')
+                : (Icons.info_outline_rounded, K.accent, '$n ${n == 1 ? 'line' : 'lines'} read', '${inr(spent)} out, ${inr(got)} in. ${s.card ? 'Check it against your card bill' : 'Check that this looks right'}');
     return KCard(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: Row(crossAxisAlignment: proven || s.addsUp ? CrossAxisAlignment.center : CrossAxisAlignment.start, children: [
-        Icon(icon, color: color, size: 22),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, color: color, size: 26),
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: body(15, weight: FontWeight.w600)),
+            Text(title, style: body(17, weight: FontWeight.w600)),
             const SizedBox(height: 1),
-            Text(sub, style: body(13, color: K.muted, height: 1.35)),
+            Text(sub, style: body(15, color: K.muted, height: 1.35)),
             if (!proven && !s.addsUp) ...[
-              const SizedBox(height: 10),
-              Pill('Swap all in and out', style: PillStyle.ghost, icon: Icons.swap_vert_rounded, height: 44, onTap: () {
+              const SizedBox(height: 12),
+              KButton('Swap all in and out', icon: Icons.swap_vert_rounded, onTap: () {
                 HapticFeedback.selectionClick();
                 imp.turnAll();
               }),
@@ -699,21 +643,6 @@ class _Trust extends StatelessWidget {
       ]),
     );
   }
-}
-
-class _Note extends StatelessWidget {
-  const _Note(this.icon, this.text);
-  final IconData icon;
-  final String text;
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, size: 17, color: K.lime),
-          const SizedBox(width: 10),
-          Expanded(child: Text(text, style: body(13, color: K.muted, height: 1.4))),
-        ]),
-      );
 }
 
 /// Turns a line around: money in becomes money out.
@@ -729,8 +658,8 @@ class _Turn extends StatelessWidget {
             Navigator.pop(context);
             import.turn(group);
           },
-          icon: const Icon(Icons.swap_vert_rounded, size: 18, color: K.muted),
-          label: Text(group.first.row.debit ? 'This was money in' : 'This was money out', style: body(14, weight: FontWeight.w600, color: K.muted)),
+          icon: const Icon(Icons.swap_vert_rounded, size: 20),
+          label: Text(group.first.row.debit ? 'This was money in' : 'This was money out'),
         ),
       );
 }
@@ -742,17 +671,29 @@ class _KnownSheet extends StatelessWidget {
   final StatementImport import;
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: Text(item.payee, maxLines: 2, overflow: TextOverflow.ellipsis, style: display(24, weight: FontWeight.w700))),
-          const SizedBox(width: 12),
-          Text('${item.row.debit ? '−' : '+'}${inr(item.row.amount)}', style: mono(18, color: item.row.debit ? K.text : K.blue)),
-        ]),
-        const SizedBox(height: 6),
-        Text(item.row.narration, maxLines: 3, overflow: TextOverflow.ellipsis, style: mono(11, weight: FontWeight.w400, color: K.faint)),
+        _SheetTop(item, amount: '${item.row.debit ? '−' : '+'}${inr(item.row.amount)}', color: item.row.debit ? null : K.good),
         const SizedBox(height: 16),
-        Text('Saved as money ${item.row.debit ? 'out' : 'in'}.', style: body(14, color: K.muted)),
+        Text('Saved as money ${item.row.debit ? 'out' : 'in'}.', style: body(17)),
         const SizedBox(height: 8),
         _Turn([item], import),
+      ]);
+}
+
+/// Whose payment a sheet is about, with the bank's own words under it.
+class _SheetTop extends StatelessWidget {
+  const _SheetTop(this.i, {required this.amount, this.color});
+  final ImportItem i;
+  final String amount;
+  final Color? color;
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: Text(i.payee, maxLines: 2, overflow: TextOverflow.ellipsis, style: display(28))),
+          const SizedBox(width: 12),
+          Padding(padding: const EdgeInsets.only(top: 2), child: Text(amount, style: figure(20, color: color))),
+        ]),
+        const SizedBox(height: 4),
+        Text(i.row.narration, maxLines: 3, overflow: TextOverflow.ellipsis, style: body(14, color: K.faint)),
       ]);
 }
 
@@ -765,29 +706,23 @@ class _ModelLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Text line(String t) => Text(t, style: body(13, color: K.muted, height: 1.4));
-    if (toAsk > 0 && asked < toAsk) {
-      return Row(children: [
-        const Icon(Icons.auto_awesome_rounded, size: 15, color: K.lime),
-        const SizedBox(width: 6),
-        Expanded(child: line('Your phone\'s AI is looking at them: $asked of $toAsk')),
-      ]);
-    }
+    Text line(String t) => Text(t, style: body(16, color: K.muted, height: 1.35));
+    if (toAsk > 0 && asked < toAsk) return Note(Icons.auto_awesome_rounded, 'Your phone\'s AI is looking at them: $asked of $toAsk');
     if (status == ModelStatus.download || downloading) {
       return Padding(
         padding: const EdgeInsets.only(top: 8),
         child: KCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Your phone has its own AI model', style: body(15, weight: FontWeight.w600)),
+            Text('Your phone has its own AI model', style: body(17, weight: FontWeight.w600)),
             const SizedBox(height: 4),
             line('It can suggest answers for places you haven\'t paid before. It works on the phone, so your payments aren\'t sent anywhere. It\'s a large download from Google, best on Wi-Fi.'),
             const SizedBox(height: 12),
-            Pill(downloading ? 'Downloading…' : 'Download it once', style: PillStyle.ghost, onTap: downloading ? null : onDownload),
+            KButton(downloading ? 'Downloading…' : 'Download it once', onTap: downloading ? null : onDownload),
           ]),
         ),
       );
     }
-    return line('One tap answers every payment to the same place');
+    return line('One tap answers every payment to the same place.');
   }
 }
 
@@ -823,23 +758,23 @@ class _Question extends StatelessWidget {
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(i.payee, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(16, weight: FontWeight.w600)),
-              const SizedBox(height: 2),
+              Text(i.payee, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(18, weight: FontWeight.w600)),
+              const SizedBox(height: 1),
               Text(
                 [
-                  if (group.length > 1) '${group.length} payments' else _day(i.row.date),
+                  if (group.length > 1) '${group.length} payments' else shortDay(i.row.date),
                   if (i.text.note case final t?) '“$t”' else if (i.about.isNotEmpty) i.about,
-                  if (i.category != SpendCategory.other) i.category.label,
+                  if (i.category != SpendCategory.other) i.category.label.toLowerCase(),
                   if (i.wrong != null) 'was saved as money in',
-                ].join(' · '),
+                ].join(', '),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: body(13, color: K.muted),
+                style: body(15, color: K.muted),
               ),
             ]),
           ),
           const SizedBox(width: 10),
-          Text(inr(total), style: mono(16)),
+          Text(inr(total), style: figure(18)),
         ]),
         const SizedBox(height: 12),
         Wrap(spacing: 8, runSpacing: 8, children: [
@@ -866,7 +801,7 @@ class _Question extends StatelessWidget {
                 : g.fresh.isNotEmpty
                     ? 'Adds ${_and([for (final k in g.fresh) store.person(k).name])} to your people'
                     : g.why,
-            style: body(12, color: K.faint),
+            style: body(15, color: K.faint),
           ),
         ],
       ]),
@@ -881,22 +816,21 @@ class _Answer extends StatelessWidget {
   final bool lead;
   final IconData? icon;
   @override
-  Widget build(BuildContext context) => Pressable(
-        onTap: onTap,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 44, maxWidth: 280),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: lead ? K.text : Colors.transparent,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: lead ? K.text : K.line2),
-          ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (icon != null) ...[Icon(icon, size: 15, color: lead ? K.bg : K.muted), const SizedBox(width: 6)],
-            Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(14, weight: FontWeight.w600, color: lead ? K.bg : K.text))),
-          ]),
-        ),
-      );
+  Widget build(BuildContext context) {
+    final fg = lead ? K.onAccent : K.text;
+    return Pressable(
+      onTap: onTap,
+      child: Container(
+        constraints: BoxConstraints(minHeight: 48, maxWidth: grown(context, 280)),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(color: lead ? K.accent : K.chip, borderRadius: BorderRadius.circular(24)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (icon != null) ...[Icon(icon, size: 18, color: lead ? K.onAccent : K.muted), const SizedBox(width: 7)],
+          Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(16, weight: FontWeight.w600, color: fg))),
+        ]),
+      ),
+    );
+  }
 }
 
 /// A section that can be folded away.
@@ -921,16 +855,16 @@ class _FoldState extends State<_Fold> {
         child: Pressable(
           onTap: () => setState(() => _open = !open),
           child: Container(
-            constraints: const BoxConstraints(minHeight: 48),
-            padding: const EdgeInsets.symmetric(vertical: 6),
+            constraints: const BoxConstraints(minHeight: 56),
+            padding: const EdgeInsets.fromLTRB(20, 18, 16, 8),
             child: Row(children: [
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text.rich(TextSpan(children: [
-                    TextSpan(text: '${widget.title}  ', style: display(18, weight: FontWeight.w700)),
-                    TextSpan(text: '${widget.count}', style: mono(13, color: K.muted)),
+                    TextSpan(text: '${widget.title}  ', style: display(24)),
+                    TextSpan(text: '${widget.count}', style: display(24, weight: FontWeight.w600, color: K.faint)),
                   ])),
-                  if (open) Text(widget.hint, style: body(12, color: K.faint)),
+                  if (open) Text(widget.hint, style: body(15, color: K.muted)),
                 ]),
               ),
               Icon(open ? Icons.expand_less_rounded : Icons.expand_more_rounded, color: K.muted),
@@ -966,27 +900,21 @@ class _Line extends StatelessWidget {
                         ? 'Money in'
                         : _names(store, i.people);
     final why = i.skip ? i.why : i.wrong != null ? 'Was saved as money ${i.row.debit ? 'in' : 'out'}' : (known || i.kind == TxnKind.transfer || i.byYou ? null : i.why);
+    final split = i.people.length > 1 || name != null;
+    final about = i.about.isNotEmpty && i.kind == TxnKind.payment && !known && name == null ? i.about : null;
+    final lines = tight(context) ? 2 : 1;
     return Opacity(
-      opacity: i.skip ? .45 : 1,
-      child: Pressable(
+      opacity: i.skip ? .55 : 1,
+      child: MarginRow(
         onTap: onTap,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 56),
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: K.row))),
-          child: Row(children: [
-            SizedBox(width: 48, child: Text(_day(i.row.date), style: mono(11, weight: FontWeight.w400, color: K.faint))),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(i.payee, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(14, weight: FontWeight.w600)),
-                const SizedBox(height: 1),
-                Text([what, if (i.about.isNotEmpty && i.kind == TxnKind.payment && !known && name == null) i.about].join(' · '),
-                    maxLines: 1, overflow: TextOverflow.ellipsis, style: body(13, color: i.people.length > 1 || name != null ? K.text : K.muted)),
-                if (why != null) Text(why, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(12, color: K.faint)),
-              ]),
-            ),
-            const SizedBox(width: 8),
-            Text('${i.row.debit ? '−' : '+'}${inr(i.row.amount)}', style: mono(13, color: i.row.debit ? K.text : K.blue)),
+        margin: Text('${i.row.date.day}\n${shortMonths[i.row.date.month - 1]}', textAlign: TextAlign.center, style: figure(14, weight: FontWeight.w400, color: K.faint).copyWith(height: 1.1)),
+        child: Beside(
+          side: Text('${i.row.debit ? '−' : '+'}${inr(i.row.amount)}', style: figure(17, color: i.row.debit ? K.text : K.good)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(i.payee, maxLines: lines, overflow: TextOverflow.ellipsis, style: body(17, weight: FontWeight.w600)),
+            Text(about == null ? what : '$about, ${split ? '' : 'for '}${split ? what : what.toLowerCase()}',
+                maxLines: lines, overflow: TextOverflow.ellipsis, style: body(15, color: split ? K.text : K.muted)),
+            if (why != null) Text(why, maxLines: lines, overflow: TextOverflow.ellipsis, style: body(14, color: K.faint)),
           ]),
         ),
       ),
@@ -1033,75 +961,57 @@ class _AnswerSheetState extends State<_AnswerSheet> {
     final i = _i, group = widget.group;
     final total = group.fold<int>(0, (a, x) => a + x.row.amount);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(child: Text(i.payee, maxLines: 2, overflow: TextOverflow.ellipsis, style: display(24, weight: FontWeight.w700))),
-        const SizedBox(width: 12),
-        Text(inr(total), style: mono(18)),
-      ]),
-      const SizedBox(height: 6),
-      Text(i.row.narration, maxLines: 3, overflow: TextOverflow.ellipsis, style: mono(11, weight: FontWeight.w400, color: K.faint)),
-      if (group.length > 1) ...[
-        const SizedBox(height: 4),
+      _SheetTop(i, amount: inr(total)),
+      if (group.length > 1)
         Row(children: [
-          Expanded(child: Text('For all ${group.length} payments', style: body(13, color: K.muted))),
+          Expanded(child: Text('For all ${group.length} payments', style: body(16, color: K.muted))),
           TextButton(
             onPressed: () {
               widget.import.split(group);
               Navigator.pop(context);
             },
-            child: Text('Answer one by one', style: body(13, weight: FontWeight.w600, color: K.lime)),
+            child: const Text('Answer one by one'),
           ),
         ]),
-      ],
-      const SizedBox(height: 16),
-      const SectionLabel('Split equally between'),
+      const SizedBox(height: 18),
+      const FieldLabel('Split equally between'),
       PeoplePicker(
         selected: _with,
+        inset: 0,
         onToggle: (k) => setState(() => _with.contains(k) ? _with.remove(k) : _with.add(k)),
         onAdd: _new,
       ),
-      const SizedBox(height: 14),
+      const SizedBox(height: 16),
+      const FieldLabel('What for'),
       TextField(
         controller: _about,
-        style: body(16),
+        style: body(17),
         textCapitalization: TextCapitalization.sentences,
         onChanged: (t) {
           final c = categoryFromText(t);
           if (!_picked && c != null) setState(() => _category = c);
         },
-        decoration: InputDecoration(
-          labelText: 'What for',
-          labelStyle: body(14, color: K.muted),
-          filled: true,
-          fillColor: K.bg,
-          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: K.line2)),
-          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: K.lime)),
-        ),
       ),
-      const SizedBox(height: 14),
-      CategoryPicker(selected: _category, auto: !_picked, onChanged: (c) => setState(() {
-      _category = c;
-      _picked = true;
-    })),
-      const SizedBox(height: 18),
-      Row(children: [
-        if (group.length == 1 && i.isNew) ...[
-          Pill(i.skip ? 'Put back' : 'Leave out', style: PillStyle.ghost, height: 52, onTap: () {
+      const SizedBox(height: 12),
+      CategoryPicker(selected: _category, inset: 0, auto: !_picked, onChanged: (c) => setState(() {
+        _category = c;
+        _picked = true;
+      })),
+      const SizedBox(height: 22),
+      Buttons([
+        if (group.length == 1 && i.isNew)
+          KButton(i.skip ? 'Put back' : 'Leave out', big: true, onTap: () {
             widget.import.toggleSkip(i);
             Navigator.pop(context);
           }),
-          const SizedBox(width: 10),
-        ],
-        Expanded(
-          child: Pill('Done', style: PillStyle.lime, height: 52, expand: true, onTap: _with.isEmpty
-              ? null
-              : () {
-                  widget.import.answer(group, _with.length == 1 && _with.single == meKey ? const [] : [..._with], about: _about.text.trim(), category: _category);
-                  Navigator.pop(context);
-                }),
-        ),
+        KButton('Done', look: Look.primary, big: true, wide: true, onTap: _with.isEmpty
+            ? null
+            : () {
+                widget.import.answer(group, _with.length == 1 && _with.single == meKey ? const [] : [..._with], about: _about.text.trim(), category: _category);
+                Navigator.pop(context);
+              }),
       ]),
-      const SizedBox(height: 6),
+      const SizedBox(height: 4),
       _Turn(group, widget.import),
     ]);
   }
@@ -1122,17 +1032,12 @@ class _MoneyInSheet extends StatelessWidget {
     }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(child: Text(i.payee, maxLines: 2, overflow: TextOverflow.ellipsis, style: display(24, weight: FontWeight.w700))),
-        const SizedBox(width: 12),
-        Text('+${inr(i.row.amount)}', style: mono(18, color: K.blue)),
-      ]),
-      const SizedBox(height: 6),
-      Text(i.row.narration, maxLines: 3, overflow: TextOverflow.ellipsis, style: mono(11, weight: FontWeight.w400, color: K.faint)),
+      _SheetTop(i, amount: '+${inr(i.row.amount)}', color: K.good),
       const SizedBox(height: 18),
-      const SectionLabel('Did someone pay you back?'),
+      const FieldLabel('Did someone pay you back?'),
       PeoplePicker(
         selected: [if (i.person != null) i.person! else meKey],
+        inset: 0,
         onToggle: (k) => close(() => import.settleWith([i], k == meKey ? null : k)),
         onAdd: () async {
           final key = await _addPerson(context, import);
@@ -1140,10 +1045,10 @@ class _MoneyInSheet extends StatelessWidget {
           close(() => import.settleWith([i], key));
         },
       ),
-      const SizedBox(height: 8),
-      Text(i.person == null ? 'Tap who sent it. It comes off what they owe you.' : 'It comes off what ${store.person(i.person!).name} owes you. Tap You if it\'s just money in.', style: body(13, color: K.muted, height: 1.4)),
-      const SizedBox(height: 18),
-      Pill(i.skip ? 'Put back' : 'Leave out', style: PillStyle.ghost, height: 52, expand: true, onTap: () => close(() => import.toggleSkip(i))),
+      const SizedBox(height: 10),
+      Text(i.person == null ? 'Tap who sent it. It comes off what they owe you.' : 'It comes off what ${store.person(i.person!).name} owes you. Tap You if it\'s just money in.', style: body(16, color: K.muted, height: 1.35)),
+      const SizedBox(height: 20),
+      KButton(i.skip ? 'Put back' : 'Leave out', big: true, wide: true, onTap: () => close(() => import.toggleSkip(i))),
       const SizedBox(height: 6),
       _Turn([i], import),
     ]);
@@ -1164,75 +1069,47 @@ class _Done extends StatelessWidget {
     final stats = store.monthStats(month);
     final owing = store.balances.entries.where((e) => e.value > 0).toList()..sort((a, b) => b.value.compareTo(a.value));
 
-    Widget fact(IconData icon, String text, {Color color = K.lime}) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 7),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Icon(icon, size: 19, color: color),
-            const SizedBox(width: 12),
-            Expanded(child: Text(text, style: body(15, height: 1.35))),
-          ]),
-        );
+    Widget fact(IconData icon, String text, {Color? color}) => Padding(padding: const EdgeInsets.only(bottom: 12), child: Note(icon, text, color: color));
     String count(int n, String one, String many) => '$n ${n == 1 ? one : many}';
+    final others = stats.fronted;
 
     return Column(children: [
       Expanded(
-        child: ListView(padding: const EdgeInsets.fromLTRB(20, 12, 20, 20), children: [
-          Rise(
-            child: Container(
-              padding: const EdgeInsets.all(22),
-              decoration: BoxDecoration(color: K.lime, borderRadius: BorderRadius.circular(28)),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('You spent in ${_months[month.month - 1]}', style: body(14, weight: FontWeight.w600, color: K.bg)),
-                const SizedBox(height: 8),
-                FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(inr(stats.mine), style: display(52, color: K.bg))),
-                const SizedBox(height: 6),
-                Text(stats.fronted > 0 ? 'and paid ${inr(stats.fronted)} for others' : 'all of it for yourself', style: body(14, color: K.bg)),
-              ]),
-            ),
-          ),
-          const SizedBox(height: 18),
-          Rise(
-            delay: stagger(1, stepMs: 60),
-            child: Column(children: [
-              if (r.added > 0) fact(Icons.check_rounded, '${count(r.added, 'payment', 'payments')} added'),
-              if (r.fixed > 0) fact(Icons.build_circle_outlined, '${count(r.fixed, 'payment', 'payments')} put right: money in and out were swapped'),
-              if (r.completed > 0) fact(Icons.link_rounded, '${count(r.completed, 'payment', 'payments')} you already had, now matched with your bank'),
-              if (r.balanced) fact(Icons.account_balance_outlined, '${r.account.label} is at ${inr(store.accountBalance[r.account.id] ?? 0)}, going by your bank\'s own balance'),
-              if (r.unsorted > 0) fact(Icons.edit_note_rounded, '${count(r.unsorted, 'payment waits', 'payments wait')} on Home for you to say who it was for', color: K.coral),
-            ]),
-          ),
+        child: ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 20), children: [
+          Text('You spent in ${shortMonths[month.month - 1]}', style: body(17, weight: FontWeight.w600, color: K.muted)),
+          Align(alignment: Alignment.centerLeft, child: FittedBox(fit: BoxFit.scaleDown, child: Text(inr(stats.mine), style: display(64, weight: FontWeight.w800)))),
+          Text(others > 0 ? 'and paid ${inr(others)} for others' : 'all of it for yourself', style: body(17)),
+          const SizedBox(height: 22),
+          if (r.added > 0) fact(Icons.check_rounded, '${count(r.added, 'payment', 'payments')} added'),
+          if (r.fixed > 0) fact(Icons.build_circle_outlined, '${count(r.fixed, 'payment', 'payments')} put right: money in and out were swapped'),
+          if (r.completed > 0) fact(Icons.link_rounded, '${count(r.completed, 'payment', 'payments')} you already had, now matched with your bank'),
+          if (r.balanced) fact(Icons.account_balance_outlined, '${r.account.label} is at ${signed(store.accountBalance[r.account.id] ?? 0)}, going by your bank\'s own balance'),
+          if (r.unsorted > 0) fact(Icons.edit_note_rounded, '${count(r.unsorted, 'payment waits', 'payments wait')} on Home for you to say who it was for', color: K.accent),
           if (owing.isNotEmpty) ...[
-            const SizedBox(height: 18),
-            Rise(
-              delay: stagger(2, stepMs: 60),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const SectionLabel('Who owes you now'),
-                KCard(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                  child: Column(children: [
-                    for (final e in owing.take(6))
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Row(children: [
-                          Avatar(store.person(e.key), size: 32),
-                          const SizedBox(width: 12),
-                          Expanded(child: Text(store.person(e.key).name, style: body(15, weight: FontWeight.w600))),
-                          Text(inr(e.value), style: mono(14, color: K.lime)),
-                        ]),
-                      ),
-                  ]),
-                ),
+            const SizedBox(height: 10),
+            TearingCoupon(
+              main: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Coming back to you', style: body(16, weight: FontWeight.w600)),
+                FittedBox(fit: BoxFit.scaleDown, child: Text(inr(store.owedToMe), style: display(44, weight: FontWeight.w800))),
               ]),
+              stubs: [
+                for (final e in owing.take(6))
+                  StubRow(
+                    lead: Avatar(store.person(e.key), size: 28),
+                    amount: inr(e.value),
+                    child: Text(store.person(e.key).name, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(16, weight: FontWeight.w600)),
+                  ),
+              ],
             ),
           ],
         ]),
       ),
       Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
         child: Row(children: [
-          Pill('Undo', style: PillStyle.ghost, height: 56, onTap: onUndo),
+          KButton('Undo', big: true, onTap: onUndo),
           const SizedBox(width: 10),
-          Expanded(child: Pill('Done', style: PillStyle.lime, height: 56, expand: true, onTap: () => Navigator.pop(context))),
+          Expanded(child: KButton('Done', look: Look.primary, big: true, wide: true, onTap: () => Navigator.pop(context))),
         ]),
       ),
     ]);

@@ -294,6 +294,15 @@ class Upi {
     }
   }
 
+  /// Tells Android which look you chose, so its start screen matches.
+  static Future<void> setNight(String mode) async {
+    try {
+      await _ch.invokeMethod<void>('setNight', {'mode': mode});
+    } on PlatformException {
+      // Older phones can't; only the start screen is affected.
+    }
+  }
+
   /// Hands [app] the payment as a QR picture, so it opens filled in.
   static Future<bool> sendQr(UpiApp app, String uri) async {
     try {

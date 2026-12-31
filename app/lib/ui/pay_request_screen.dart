@@ -55,14 +55,13 @@ class _PayRequestScreenState extends State<PayRequestScreen> {
     return Scaffold(
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 72, 24, 16),
-          child: Column(children: [
-            Text('Karmify can\'t read this payment', textAlign: TextAlign.center, style: display(26, weight: FontWeight.w700)),
-            const SizedBox(height: 8),
-            Text('Nothing was paid. Go back and pick another UPI app.',
-                textAlign: TextAlign.center, style: body(14, color: K.muted, height: 1.45)),
+          padding: const EdgeInsets.fromLTRB(20, 48, 20, 12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('Karmify can\'t read this payment', style: display(34, weight: FontWeight.w800)),
+            const SizedBox(height: 10),
+            Text('Nothing was paid. Go back and pick another UPI app.', style: body(17, color: K.muted, height: 1.4)),
             const Spacer(),
-            Pill('Go back', style: PillStyle.lime, height: 58, expand: true, onTap: () => Upi.finishRequest()),
+            KButton('Go back', look: Look.primary, big: true, wide: true, onTap: () => Upi.finishRequest()),
           ]),
         ),
       ),

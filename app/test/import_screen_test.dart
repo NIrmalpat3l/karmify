@@ -11,14 +11,15 @@ import 'package:karmify/data/models.dart';
 import 'package:karmify/data/store.dart';
 import 'package:karmify/platform/pdf_words.dart';
 import 'package:karmify/ui/import_screen.dart';
-import 'package:karmify/ui/theme.dart';
 import 'package:karmify/ui/widgets.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'layouts_test.dart' as made;
 import 'statements/pdfium.dart';
+import 'support.dart';
 
 void main() {
+  setUpAll(loadFonts);
   late Store store;
   late List<Word> words;
   final kept = <String>[];
@@ -26,7 +27,6 @@ void main() {
   final prompts = <String>[];
 
   setUpAll(() async {
-    plainFonts = true;
     await loadPdfium();
     words = await readPdfWords('test/statements/hdfc_email.pdf');
   });
@@ -130,7 +130,7 @@ void main() {
     await settle(t);
     await t.tap(find.text('Done'));
     await settle(t);
-    await t.scrollUntilVisible(find.textContaining('You, Rahul · football'), 200, scrollable: list);
+    await t.scrollUntilVisible(find.textContaining('football, You, Rahul'), 200, scrollable: list);
     // Leaving asks first.
     await t.tap(find.byIcon(Icons.arrow_back_rounded));
     await settle(t);
@@ -148,7 +148,7 @@ void main() {
     await t.tap(find.text('You, Priya, Karan'));
     await settle(t);
     expect(find.text('Adds Priya and Karan to your people'), findsNothing);
-    await t.scrollUntilVisible(find.textContaining('You, Priya, Karan · pizza'), 200, scrollable: list);
+    await t.scrollUntilVisible(find.textContaining('pizza, You, Priya, Karan'), 200, scrollable: list);
     await t.tap(find.textContaining('Save 15'));
     await settle(t);
     expect(store.balances['priya'], 32000);
@@ -164,7 +164,7 @@ void main() {
     expect(prompts.first, contains('People: me, amit, rahul'));
     // "stranger" isn't anyone you know, so that part is dropped.
     expect(find.textContaining('AI guess'), findsNothing);
-    await t.scrollUntilVisible(find.textContaining('pizza night'), 200, scrollable: find.byType(Scrollable).first);
+    await t.scrollUntilVisible(find.textContaining('pizza night').first, 200, scrollable: find.byType(Scrollable).first);
   });
 
   testWidgets('swapping money in and out, and putting saved ones right', (t) async {

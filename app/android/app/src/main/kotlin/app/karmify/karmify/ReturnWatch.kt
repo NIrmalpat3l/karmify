@@ -119,7 +119,7 @@ object Reminder {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return NotificationCompat.Builder(ctx, channel)
             .setSmallIcon(R.drawable.ic_note)
-            .setColor(0xFFD4FF3A.toInt())
+            .setColor(0xFF1D43C6.toInt())
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(back)

@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -8,6 +6,7 @@ import '../core/note_parser.dart';
 import '../data/models.dart';
 import '../data/store.dart';
 import '../platform/upi.dart';
+import 'coupon.dart';
 import 'done_screen.dart';
 import 'return_setup_screen.dart';
 import 'theme.dart';
@@ -42,15 +41,9 @@ class WaitingScreen extends StatefulWidget {
   final bool byLink;
 
   static Route<void> route(PendingPayment p, {Launch? launch, bool fills = true, bool typeAmount = false, void Function(Handoff h)? onReply, bool failed = false, bool byLink = false}) => PageRouteBuilder(
-        transitionDuration: const Duration(milliseconds: 350),
+        transitionDuration: M.sheet,
         pageBuilder: (_, __, ___) => WaitingScreen(payment: p, launch: launch, fills: fills, typeAmount: typeAmount, onReply: onReply, failed: failed, byLink: byLink),
-        transitionsBuilder: (_, a, __, child) {
-          final t = CurvedAnimation(parent: a, curve: Curves.easeOutCubic);
-          return FadeTransition(
-            opacity: t,
-            child: SlideTransition(position: Tween(begin: const Offset(0, 0.04), end: Offset.zero).animate(t), child: child),
-          );
-        },
+        transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: CurvedAnimation(parent: a, curve: M.out), child: child),
       );
 
   @override
@@ -364,111 +357,88 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
         ),
     };
 
+    final busy = opening || _stage == _Stage.paying || _stage == _Stage.checking;
+
     final screen = Scaffold(
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
-          child: Column(children: [
-            Expanded(
-              child: LayoutBuilder(
-                builder: (_, box) => SingleChildScrollView(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: box.maxHeight),
-                    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      _Orbit(spinning: opening || _stage == _Stage.paying || _stage == _Stage.checking, failed: failed),
-                      const SizedBox(height: 28),
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 300),
-                        switchInCurve: const Interval(0.35, 1, curve: Curves.easeOut),
-                        switchOutCurve: const Interval(0.35, 1, curve: Curves.easeIn),
-                        child: Column(key: ValueKey(title), children: [
-                          Semantics(
-                            liveRegion: true,
-                            child: Text(title, textAlign: TextAlign.center, style: display(26, weight: FontWeight.w700)),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(hint, textAlign: TextAlign.center, style: body(14, color: K.muted, height: 1.45)),
-                        ]),
+        child: Column(children: [
+          Expanded(
+            child: ListView(padding: const EdgeInsets.fromLTRB(20, 48, 20, 16), children: [
+              AnimatedSwitcher(
+                duration: M.change,
+                layoutBuilder: (now, before) => Stack(alignment: Alignment.topLeft, children: [...before, ?now]),
+                child: Column(key: ValueKey(title), crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Semantics(liveRegion: true, header: true, child: Text(title, style: display(34, weight: FontWeight.w800))),
+                  const SizedBox(height: 8),
+                  Text(hint, style: body(17, color: K.muted, height: 1.4)),
+                ]),
+              ),
+              const SizedBox(height: 26),
+              Coupon(
+                waiting: busy,
+                color: failed || owing.isEmpty ? K.slip : K.yellow,
+                main: CouponAmount(amount: _p.amount, to: _p.payee, about: parsed.personal || parsed.description == _p.payee ? null : parsed.description),
+                stubs: [
+                  if (failed)
+                    const _Line('Not paid')
+                  else if (owing.isEmpty)
+                    const _Line('Just for you')
+                  else
+                    for (final s in owing)
+                      StubRow(
+                        lead: Avatar(store.person(s.person), size: 28),
+                        amount: inr(s.paise),
+                        child: Text('${store.person(s.person).name} will owe you', maxLines: 1, overflow: TextOverflow.ellipsis, style: body(16)),
                       ),
-                      const SizedBox(height: 24),
-                      Text(inr(_p.amount), style: display(48, color: failed ? K.muted : K.text)),
-                      const SizedBox(height: 4),
-                      Text('to ${_p.payee}', textAlign: TextAlign.center, style: body(15, weight: FontWeight.w600)),
-                      if (!failed && owing.isNotEmpty) ...[
-                        const SizedBox(height: 24),
-                        KCard(
-                          radius: 18,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                          child: Column(children: [
-                            for (final s in owing)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 8),
-                                child: Row(children: [
-                                  Avatar(store.person(s.person), size: 28),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Text('${store.person(s.person).name} will owe you',
-                                        maxLines: 1, overflow: TextOverflow.ellipsis, style: body(14, color: K.muted)),
-                                  ),
-                                  Text(inr(s.paise), style: mono(13)),
-                                ]),
-                              ),
-                          ]),
-                        ),
-                      ],
-                      if (_stage == _Stage.asking && !_comesBack) ...[
-                        const SizedBox(height: 16),
-                        Pressable(
-                          semanticLabel: 'Set up coming back automatically',
-                          onTap: () => Navigator.push(context, ReturnSetupScreen.route()),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            child: Text('Want Karmify to come back by itself? Set it up',
-                                textAlign: TextAlign.center, style: body(14, weight: FontWeight.w500, color: K.lime)),
-                          ),
-                        ),
-                      ],
-                    ]),
+                ],
+              ),
+              if (_stage == _Stage.asking && !_comesBack) ...[
+                const SizedBox(height: 14),
+                TextButton(
+                  onPressed: () => Navigator.push(context, ReturnSetupScreen.route()),
+                  style: TextButton.styleFrom(alignment: Alignment.centerLeft, padding: EdgeInsets.zero),
+                  child: const Text('Want Karmify to come back by itself? Set it up'),
+                ),
+              ],
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (failed) ...[
+                if (widget.launch != null) ...[
+                  KButton(_stage == _Stage.declined ? 'Pay inside $app' : 'Try again',
+                      look: Look.primary, big: true, wide: true, onTap: () => _launch(inside: _stage == _Stage.declined)),
+                  const SizedBox(height: 10),
+                  // Apps often don't say they refused the link, so offer both.
+                  if (_stage == _Stage.failed && _started && _byLink) ...[
+                    KButton('Pay inside $app', big: true, wide: true, onTap: () => _launch(inside: true)),
+                    const SizedBox(height: 10),
+                  ],
+                ],
+                KButton('Close', big: true, wide: true, onTap: () => Navigator.pop(context)),
+                if (_started) TextButton(onPressed: _itDidGoThrough, child: const Text('It did go through')),
+              ] else
+                // The space is kept so the screen doesn't jump.
+                IgnorePointer(
+                  ignoring: quiet,
+                  child: ExcludeSemantics(
+                    excluding: quiet,
+                    child: AnimatedOpacity(
+                      opacity: quiet ? 0 : 1,
+                      duration: M.change,
+                      child: Column(children: [
+                        KButton('It went through', look: _stage == _Stage.asking ? Look.primary : Look.quiet, big: true, wide: true, onTap: _wentThrough),
+                        const SizedBox(height: 10),
+                        KButton('It failed', big: true, wide: true, onTap: _failed),
+                        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Not sure yet, ask me on Home', textAlign: TextAlign.center)),
+                      ]),
+                    ),
                   ),
                 ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (failed) ...[
-              if (widget.launch != null) ...[
-                Pill(_stage == _Stage.declined ? 'Pay inside $app' : 'Try again',
-                    style: PillStyle.lime, height: 58, expand: true, onTap: () => _launch(inside: _stage == _Stage.declined)),
-                const SizedBox(height: 10),
-                // Apps often don't say they refused the link, so offer both.
-                if (_stage == _Stage.failed && _started && _byLink) ...[
-                  Pill('Pay inside $app', style: PillStyle.ghost, height: 58, expand: true, onTap: () => _launch(inside: true)),
-                  const SizedBox(height: 10),
-                ],
-              ],
-              Pill('Close', style: PillStyle.ghost, height: 58, expand: true, onTap: () => Navigator.pop(context)),
-              if (_started)
-                TextButton(onPressed: _itDidGoThrough, child: Text('It did go through', style: body(14, color: K.muted))),
-            ] else
-              // The space is kept so the screen doesn't jump.
-              IgnorePointer(
-                ignoring: quiet,
-                child: AnimatedOpacity(
-                  opacity: quiet ? 0 : 1,
-                  duration: const Duration(milliseconds: 300),
-                  child: Column(children: [
-                    Pill('It went through', style: _stage == _Stage.asking ? PillStyle.lime : PillStyle.ghost, height: 58, expand: true, onTap: _wentThrough),
-                    const SizedBox(height: 10),
-                    Pill('It failed', style: PillStyle.ghost, height: 58, expand: true, onTap: _failed),
-                    const SizedBox(height: 4),
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: Text('Not sure yet, ask me on Home', style: body(14, color: K.muted)),
-                    ),
-                  ]),
-                ),
-              ),
-          ]),
-        ),
+            ]),
+          ),
+        ]),
       ),
     );
     if (widget.onReply == null) return screen;
@@ -484,98 +454,10 @@ class _WaitingScreenState extends State<WaitingScreen> with WidgetsBindingObserv
   }
 }
 
-/// A rupee coin with a lime arc circling it while you pay. The arc closes into
-/// a full ring when you're back, and turns coral if the payment failed.
-class _Orbit extends StatefulWidget {
-  const _Orbit({required this.spinning, required this.failed});
-  final bool spinning;
-  final bool failed;
+/// The one stub of a payment that's nobody else's business.
+class _Line extends StatelessWidget {
+  const _Line(this.text);
+  final String text;
   @override
-  State<_Orbit> createState() => _OrbitState();
-}
-
-class _OrbitState extends State<_Orbit> with SingleTickerProviderStateMixin {
-  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500));
-
-  void _sync() {
-    if (widget.spinning && !reduceMotion(context)) {
-      if (!_c.isAnimating) _c.repeat();
-    } else {
-      _c.stop();
-    }
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _sync();
-  }
-
-  @override
-  void didUpdateWidget(_Orbit old) {
-    super.didUpdateWidget(old);
-    _sync();
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final color = widget.failed ? K.coral : K.lime;
-    return ExcludeSemantics(
-      child: TweenAnimationBuilder<double>(
-        tween: Tween(end: widget.spinning ? 0.25 : 1),
-        duration: reduceMotion(context) ? Duration.zero : const Duration(milliseconds: 600),
-        curve: Curves.easeOutCubic,
-        builder: (_, sweep, child) => AnimatedBuilder(
-          animation: _c,
-          builder: (_, child) => CustomPaint(painter: _OrbitPainter(_c.value, sweep, color), child: child),
-          child: child,
-        ),
-        child: SizedBox(
-          width: 116,
-          height: 116,
-          child: Center(
-            child: Container(
-              width: 80,
-              height: 80,
-              alignment: Alignment.center,
-              decoration: const BoxDecoration(color: K.surface, shape: BoxShape.circle),
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 250),
-                child: widget.failed
-                    ? const Icon(Icons.close_rounded, key: ValueKey('failed'), size: 38, color: K.coral)
-                    : const Icon(Icons.currency_rupee_rounded, key: ValueKey('rupee'), size: 34, color: K.lime),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _OrbitPainter extends CustomPainter {
-  _OrbitPainter(this.turn, this.sweep, this.color);
-  final double turn;
-  final double sweep;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = (Offset.zero & size).deflate(4);
-    final ring = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 4
-      ..strokeCap = StrokeCap.round;
-    canvas.drawArc(rect, 0, math.pi * 2, false, ring..color = K.line2);
-    canvas.drawArc(rect, (turn - 0.25) * math.pi * 2, sweep * math.pi * 2, false, ring..color = color);
-  }
-
-  @override
-  bool shouldRepaint(_OrbitPainter old) => old.turn != turn || old.sweep != sweep || old.color != color;
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.fromLTRB(20, 14, 20, 16), child: Text(text, style: body(16)));
 }
