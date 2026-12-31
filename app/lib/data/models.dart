@@ -53,8 +53,8 @@ class Txn {
     this.narration,
   });
 
-  /// A statement gives the day but no time.
-  bool get hasTime => source != 'statement' || at.hour != 0 || at.minute != 0;
+  /// A statement gives the day but no time, and so do you for an earlier day.
+  bool get hasTime => !(source == 'statement' || source == 'manual') || at != DateTime(at.year, at.month, at.day);
 
   bool get tagged => note != null;
   bool get isPayment => kind == TxnKind.payment;

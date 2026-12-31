@@ -15,6 +15,9 @@
   splitting without them.
 - **AI suggestions** on phones that have Gemini Nano. The model runs on the
   phone, its guesses are marked, and it can only name people you know.
+- **Add a payment by hand** from Home, for cash or anything paid elsewhere. Pick a
+  place you've paid before and Karmify fills in how you usually split there. An
+  earlier day works too.
 - **Nothing twice.** Payments you already have are matched and confirmed instead
   of added again, and so are statements you import a second time.
 - **Money in** from a friend can come off what they owe you. Cash withdrawals,

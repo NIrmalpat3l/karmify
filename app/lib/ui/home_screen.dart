@@ -36,6 +36,15 @@ class HomeScreen extends StatelessWidget {
         else ...[
           Rise(delay: next(), child: const _HeroCard()),
           const SizedBox(height: 12),
+          Rise(
+            delay: next(),
+            child: Row(children: [
+              Expanded(child: _Quick(Icons.add_rounded, 'Add payment', () => PaySheet.open(context, const PaySheet.add()))),
+              const SizedBox(width: 10),
+              Expanded(child: _Quick(Icons.upload_file_rounded, 'Import statement', () => Navigator.push(context, ImportScreen.route()))),
+            ]),
+          ),
+          const SizedBox(height: 12),
           Rise(delay: next(), child: _BalanceStrip(onTap: onAccounts)),
           const SizedBox(height: 12),
           for (final t in untagged.take(3)) ...[
@@ -84,8 +93,29 @@ class _Header extends StatelessWidget {
             ])),
           ]),
         ),
-        RoundIconButton(icon: Icons.upload_file_rounded, label: 'Import a statement', onTap: () => Navigator.push(context, ImportScreen.route())),
       ]);
+}
+
+/// The two ways to get past payments in.
+class _Quick extends StatelessWidget {
+  const _Quick(this.icon, this.label, this.onTap);
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Pressable(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 52),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(color: K.surface, borderRadius: BorderRadius.circular(20), border: Border.all(color: K.line)),
+          child: Row(children: [
+            Icon(icon, size: 19, color: K.lime),
+            const SizedBox(width: 8),
+            Expanded(child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: body(14, weight: FontWeight.w600))),
+          ]),
+        ),
+      );
 }
 
 class _HeroCard extends StatelessWidget {
@@ -296,11 +326,12 @@ class _EmptyCard extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Nothing here yet', style: display(24, weight: FontWeight.w700)),
         const SizedBox(height: 8),
-        Text('Start with last month: import your bank statement and say who each payment was for. Or tap the lime button to scan a QR and pay.',
+        Text('Start with last month: import your bank statement and say who each payment was for. Or add payments yourself, or tap the lime button to scan a QR and pay.',
             style: body(14, color: K.muted, height: 1.45)),
         const SizedBox(height: 16),
         Wrap(spacing: 8, runSpacing: 8, children: [
           Pill('Import a statement', style: PillStyle.lime, icon: Icons.upload_file_rounded, onTap: () => Navigator.push(context, ImportScreen.route())),
+          Pill('Add a payment', style: PillStyle.light, icon: Icons.add_rounded, onTap: () => PaySheet.open(context, const PaySheet.add())),
           Pill('Try sample data', style: PillStyle.ghost, onTap: () => store.loadSample()),
         ]),
       ]),

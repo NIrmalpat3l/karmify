@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -7,7 +9,9 @@ import '../core/money.dart';
 import '../core/narration.dart';
 import '../core/note_parser.dart';
 import '../core/receipt_parser.dart';
+import '../data/ask_model.dart';
 import '../data/models.dart';
+import '../platform/phone_model.dart';
 import '../platform/upi.dart';
 import 'accounts_screen.dart';
 import 'category_ui.dart';
@@ -25,23 +29,30 @@ enum SheetMode { pay, tag }
 /// has no note yet.
 class PaySheet extends StatefulWidget {
   const PaySheet.pay({super.key, this.scanOnOpen = false, this.alreadyPaid = false})
-      : txn = null, mode = SheetMode.pay, receipt = null, pending = null, request = null;
+      : txn = null, mode = SheetMode.pay, receipt = null, pending = null, request = null, byHand = false;
+
+  /// Typing in a payment you made elsewhere, or in cash.
+  const PaySheet.add({super.key})
+      : txn = null, mode = SheetMode.pay, scanOnOpen = false, alreadyPaid = true, receipt = null, pending = null, request = null, byHand = true;
   const PaySheet.tag(Txn this.txn, {super.key})
-      : mode = SheetMode.tag, scanOnOpen = false, alreadyPaid = false, receipt = null, pending = null, request = null;
+      : mode = SheetMode.tag, byHand = false, scanOnOpen = false, alreadyPaid = false, receipt = null, pending = null, request = null;
 
   /// A payment read from a shared receipt. [pending] is the payment started
   /// from Karmify that it belongs to, whose note and people are kept.
   const PaySheet.receipt(Receipt this.receipt, {super.key, this.pending})
-      : mode = SheetMode.pay, txn = null, scanOnOpen = false, alreadyPaid = true, request = null;
+      : mode = SheetMode.pay, txn = null, scanOnOpen = false, alreadyPaid = true, request = null, byHand = false;
 
   /// A payment another app's checkout asks for.
   const PaySheet.request(PayRequest this.request, {super.key})
-      : mode = SheetMode.pay, txn = null, scanOnOpen = false, alreadyPaid = false, receipt = null, pending = null;
+      : mode = SheetMode.pay, txn = null, scanOnOpen = false, alreadyPaid = false, receipt = null, pending = null, byHand = false;
   final SheetMode mode;
   final Txn? txn;
   final Receipt? receipt;
   final PendingPayment? pending;
   final PayRequest? request;
+
+  /// Only for typing one in: nothing about paying is shown.
+  final bool byHand;
 
   /// Start on "Already paid".
   final bool alreadyPaid;
@@ -92,18 +103,98 @@ class _PaySheetState extends State<PaySheet> {
     final payee = _payee.text.isEmpty ? (_qr?.name ?? t?.counterparty) : _payee.text;
     final vpa = _vpa.text.isEmpty ? t?.vpa : _vpa.text;
     final note = t?.narration == null ? null : readNarration(t!.narration!).note;
-    final g = _guesser.guess(at: t?.at ?? DateTime.now(), amount: _paise, payee: payee, vpa: vpa, note: note);
-    return g == null || g.people.every((k) => k == meKey) ? null : g;
+    final g = _guesser.guess(at: t?.at ?? _at, amount: _paise, payee: payee, vpa: vpa, note: note);
+    if (g != null) return g.people.every((k) => k == meKey) ? null : g;
+    final ai = _ai;
+    return ai == null || _aiFor != _aiKey || (ai.people.every((k) => k == meKey) && (ai.about.isEmpty || _desc.text.trim().isNotEmpty)) ? null : ai;
   }
 
   late final Guesser _guesser = StoreScope.read(context).guesser;
 
+  // ---------- the phone's AI model ----------
+
+  Guess? _ai;
+  String? _aiFor;
+  ModelStatus? _model;
+  Timer? _soon;
+
+  String get _aiPayee => (widget.txn?.counterparty ?? _payee.text).trim();
+  String get _aiKey => '${_aiPayee.toLowerCase()}|$_paise';
+
+  /// Asks the model once you stop typing, if your past payments say nothing.
+  void _askSoon() {
+    if ((!_tag && !_recordOnly) || (widget.txn?.tagged ?? false) || _model == ModelStatus.none) return;
+    _soon?.cancel();
+    _soon = Timer(const Duration(milliseconds: 700), _askModel);
+  }
+
+  Future<void> _askModel() async {
+    final key = _aiKey, t = widget.txn;
+    if (!mounted || _aiPayee.length < 3 || _paise <= 0 || _aiFor == key) return;
+    if (_guesser.guess(at: t?.at ?? _at, amount: _paise, payee: _aiPayee, vpa: t?.vpa) != null) return;
+    _model ??= await PhoneModel.status();
+    if (_model != ModelStatus.ready || !mounted) return;
+    try {
+      final a = await askModel(_guesser, at: t?.at ?? _at, amount: _paise, payee: _aiPayee, note: t?.narration == null ? null : readNarration(t!.narration!).note);
+      if (!mounted) return;
+      setState(() {
+        _aiFor = key;
+        _ai = a == null ? null : Guess(people: a.people ?? const [], about: a.about ?? '', category: a.category ?? _guess, sure: .5, why: 'AI guess', from: GuessFrom.model);
+      });
+    } on PlatformException {
+      // Busy, or used too much for now. You can still pick.
+    }
+  }
+
+  // ---------- typing one in ----------
+
+  DateTime? _day; // null: today, now
+  DateTime get _at => _day ?? DateTime.now();
+
+  Future<void> _pickDay() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final now = DateTime.now();
+    final d = await showDatePicker(context: context, initialDate: _day ?? now, firstDate: DateTime(now.year - 5), lastDate: now, helpText: 'When did you pay?');
+    if (d != null && mounted) _setDay(d);
+  }
+
+  void _setDay(DateTime d) {
+    final now = DateTime.now();
+    setState(() => _day = d.year == now.year && d.month == now.month && d.day == now.day ? null : DateTime(d.year, d.month, d.day));
+  }
+
+  /// Places you paid before that fit what you typed, the usual ones first.
+  List<Txn> get _payees {
+    final typed = _payee.text.trim().toLowerCase();
+    final last = <String, Txn>{}, times = <String, int>{};
+    for (final t in StoreScope.read(context).txns) {
+      final name = t.counterparty?.toLowerCase();
+      if (!t.isPayment || !t.isDebit || name == null || !name.contains(typed)) continue;
+      last.putIfAbsent(name, () => t);
+      times[name] = (times[name] ?? 0) + 1;
+    }
+    if (last.containsKey(typed)) return const [];
+    return (last.keys.toList()..sort((a, b) => times[b]!.compareTo(times[a]!))).take(4).map((n) => last[n]!).toList();
+  }
+
+  void _paidTo(Txn t) {
+    HapticFeedback.selectionClick();
+    _payee.text = t.counterparty!;
+    _vpa.text = t.vpa ?? '';
+    final g = _usual;
+    if (g != null && g.fills) _useUsual(g);
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
+
   void _useUsual(Guess g) => setState(() {
         HapticFeedback.selectionClick();
-        _with
-          ..clear()
-          ..addAll(g.people);
+        if (g.people.isNotEmpty) {
+          _with
+            ..clear()
+            ..addAll(g.people);
+        }
         if (_desc.text.trim().isEmpty) _desc.text = g.about;
+        if (g.category != SpendCategory.other && g.category != _guess) _picked ??= g.category;
       });
 
   /// The category you picked; null while Karmify's guess is used.
@@ -162,8 +253,12 @@ class _PaySheetState extends State<PaySheet> {
       if (!_noteFocus.hasFocus) _readNames();
     });
     for (final c in [_amount, _vpa, _payee]) {
-      c.addListener(() => setState(() {}));
+      c.addListener(() {
+        setState(() {});
+        if (c != _vpa) _askSoon();
+      });
     }
+    if (_tag) _askSoon();
     for (final c in _fixed.values) {
       c.addListener(() => setState(() {}));
     }
@@ -302,6 +397,7 @@ class _PaySheetState extends State<PaySheet> {
 
   @override
   void dispose() {
+    _soon?.cancel();
     for (final c in [_amount, _desc, _vpa, _payee, ..._fixed.values]) {
       c.dispose();
     }
@@ -344,7 +440,7 @@ class _PaySheetState extends State<PaySheet> {
         final vpa = _vpa.text.trim().isEmpty ? null : _vpa.text.trim();
         final receipt = widget.receipt;
         final t = receipt == null
-            ? await store.recordManual(amount: _paise, note: note, payee: payee, vpa: vpa, accountId: _account, category: _category)
+            ? await store.recordManual(amount: _paise, note: note, payee: payee, vpa: vpa, at: _day, accountId: _account, category: _category)
             : await store.saveReceipt(
                 Txn(at: receipt.at ?? DateTime.now(), amount: _paise, isDebit: true, source: 'receipt', counterparty: payee,
                     vpa: vpa, via: widget.pending?.via ?? 'UPI', reference: receipt.reference, accountId: _account),
@@ -402,7 +498,7 @@ class _PaySheetState extends State<PaySheet> {
     final cta = _tag || receipt != null
         ? 'Save split'
         : _recordOnly
-            ? 'Record ${inr(_paise)}'
+            ? (_paise > 0 ? 'Save ${inr(_paise)}' : 'Save')
             : _toPerson && _hasPersonApp
                 ? 'Pay ${inr(_paise)} with GPay'
                 : 'Pay ${inr(_paise)} with UPI app';
@@ -423,7 +519,7 @@ class _PaySheetState extends State<PaySheet> {
                   child: const Icon(Icons.close_rounded, size: 20, color: K.text),
                 ),
               ),
-              Expanded(child: Center(child: Text(_tag ? 'Edit payment' : receipt != null ? 'From your receipt' : widget.request != null ? 'Pay ${widget.request!.from ?? 'with Karmify'}' : 'New payment', maxLines: 1, overflow: TextOverflow.ellipsis, style: display(17, weight: FontWeight.w700)))),
+              Expanded(child: Center(child: Text(_tag ? 'Edit payment' : receipt != null ? 'From your receipt' : widget.request != null ? 'Pay ${widget.request!.from ?? 'with Karmify'}' : widget.byHand ? 'Add a payment' : 'New payment', maxLines: 1, overflow: TextOverflow.ellipsis, style: display(17, weight: FontWeight.w700)))),
               if (_tag)
                 RoundIconButton(icon: Icons.delete_outline_rounded, label: 'Delete payment', color: K.coral, onTap: _delete)
               else
@@ -459,7 +555,7 @@ class _PaySheetState extends State<PaySheet> {
                       Text(switch (t.source) { 'app' => 'via UPI app', 'pin' || 'seen' => 'saved after PIN', 'receipt' => 'from receipt', 'statement' => 'from statement', _ => 'manual' }, style: body(12, color: K.muted)),
                     ]),
                   )
-                else if (receipt == null && widget.request == null)
+                else if (receipt == null && widget.request == null && !widget.byHand)
                   Row(children: [
                     Expanded(
                       child: _SegButton(label: 'Pay with UPI app', on: !_recordOnly, onTap: () => setState(() {
@@ -482,24 +578,26 @@ class _PaySheetState extends State<PaySheet> {
                 Row(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.center, children: [
                   Text('₹', style: display(40, weight: FontWeight.w700, color: K.faint)),
                   const SizedBox(width: 4),
-                  IntrinsicWidth(
-                    child: TextField(
-                      controller: _amount,
-                      focusNode: _amountFocus,
-                      readOnly: _tag || _amountSet,
-                      autofocus: !_tag && !widget.scanOnOpen && !_amountSet && (receipt == null || receipt.amount == null),
-                      keyboardType: rupeeKeyboard,
-                      inputFormatters: rupeeInput,
-                      style: display(60),
-                      clipBehavior: Clip.none, // or the last digit loses its edge
-                      decoration: InputDecoration(
-                        border: InputBorder.none,
-                        hintText: '0',
-                        hintStyle: display(60, color: K.line2),
-                        isCollapsed: true,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                  Flexible(
+                    child: IntrinsicWidth(
+                      child: TextField(
+                        controller: _amount,
+                        focusNode: _amountFocus,
+                        readOnly: _tag || _amountSet,
+                        autofocus: !_tag && !widget.scanOnOpen && !_amountSet && (receipt == null || receipt.amount == null),
+                        keyboardType: rupeeKeyboard,
+                        inputFormatters: rupeeInput,
+                        style: display(60),
+                        clipBehavior: Clip.none, // or the last digit loses its edge
+                        decoration: InputDecoration(
+                          border: InputBorder.none,
+                          hintText: '0',
+                          hintStyle: display(60, color: K.line2),
+                          isCollapsed: true,
+                          contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        onSubmitted: (_) => _noteFocus.requestFocus(),
                       ),
-                      onSubmitted: (_) => _noteFocus.requestFocus(),
                     ),
                   ),
                 ]),
@@ -528,6 +626,28 @@ class _PaySheetState extends State<PaySheet> {
                         ),
                       ),
                   ],
+                ] else if (!_tag && _recordOnly && receipt == null) ...[
+                  const SizedBox(height: 8),
+                  _Field(controller: _payee, label: 'Paid to', hint: 'Sharma Dhaba'),
+                  if (_payees case final past when past.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: SizedBox(
+                        height: 44,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: past.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 8),
+                          itemBuilder: (_, i) => ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 220),
+                            child: Pill(past[i].counterparty!, style: PillStyle.ghost, onTap: () => _paidTo(past[i])),
+                          ),
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 20),
+                  const SectionLabel('When'),
+                  _days(),
                 ] else if (!_tag) ...[
                   if (!_recordOnly) ...[
                     const SizedBox(height: 8),
@@ -565,8 +685,13 @@ class _PaySheetState extends State<PaySheet> {
                     padding: const EdgeInsets.only(bottom: 10),
                     child: Align(
                       alignment: Alignment.centerLeft,
-                      child: Pill('${g.why}: ${[for (final k in g.people) k == meKey ? 'You' : store.person(k).name.split(' ').first].join(', ')}',
-                          height: 40, onTap: () => _useUsual(g)),
+                      child: Pill(
+                          '${g.why}: ${[
+                            if (g.from == GuessFrom.model && g.about.isNotEmpty) g.about,
+                            if (g.people.isNotEmpty) [for (final k in g.people) k == meKey ? 'You' : store.person(k).name.split(' ').first].join(', '),
+                          ].join(' · ')}',
+                          height: 44,
+                          onTap: () => _useUsual(g)),
                     ),
                   ),
                 const SizedBox(height: 4),
@@ -652,6 +777,19 @@ class _PaySheetState extends State<PaySheet> {
         ]),
       ),
     );
+  }
+
+  Widget _days() {
+    final now = DateTime.now();
+    final yesterday = DateTime(now.year, now.month, now.day - 1);
+    final earlier = _day != null && _day != yesterday;
+    return Row(children: [
+      Expanded(child: _SegButton(label: 'Today', on: _day == null, onTap: () => _setDay(now))),
+      const SizedBox(width: 8),
+      Expanded(child: _SegButton(label: 'Yesterday', on: _day == yesterday, onTap: () => _setDay(yesterday))),
+      const SizedBox(width: 8),
+      Expanded(child: _SegButton(label: earlier ? dayLabel(_day!) : 'Earlier…', on: earlier, onTap: _pickDay)),
+    ]);
   }
 }
 
@@ -760,7 +898,8 @@ class _SegButton extends StatelessWidget {
               borderRadius: BorderRadius.circular(22),
               border: Border.all(color: on ? K.text : K.line),
             ),
-            child: Text(label, style: body(13, weight: FontWeight.w600, color: on ? K.bg : K.text)),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(13, weight: FontWeight.w600, color: on ? K.bg : K.text)),
           ),
         ),
       );

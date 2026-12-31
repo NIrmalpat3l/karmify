@@ -3,10 +3,10 @@ import 'package:flutter/services.dart';
 
 import '../core/categories.dart';
 import '../core/guess.dart';
-import '../core/model_prompt.dart';
 import '../core/money.dart';
 import '../core/note_parser.dart';
 import '../core/statement.dart';
+import '../data/ask_model.dart';
 import '../data/models.dart';
 import '../data/statement_import.dart';
 import '../data/store.dart';
@@ -227,7 +227,6 @@ class _ImportScreenState extends State<ImportScreen> {
     if (!mounted || imp != _import) return;
     setState(() => _model = status);
     if (status != ModelStatus.ready) return;
-    final people = imp.guesser.people;
     final asked = <ImportItem>{};
     setState(() {
       _asked = 0;
@@ -240,11 +239,8 @@ class _ImportScreenState extends State<ImportScreen> {
       final i = q.first;
       asked.add(i);
       try {
-        final examples = imp.guesser.examples(20);
-        final text = await PhoneModel.ask(modelPrompt(at: i.row.at, amount: i.row.amount, payee: i.payee, note: i.text.note, people: people, examples: examples));
-        final a = readModelAnswer(text, people);
-        // With hardly any of your payments to go by, who shared it would be made up.
-        if (a != null) imp.modelSays(q, about: a.about, category: a.category, people: examples.length < 3 ? null : a.people);
+        final a = await askModel(imp.guesser, at: i.row.at, amount: i.row.amount, payee: i.payee, note: i.text.note);
+        if (a != null) imp.modelSays(q, about: a.about, category: a.category, people: a.people);
       } on PlatformException {
         failures++; // busy, or used too much for now
         await Future<void>.delayed(const Duration(seconds: 2));
