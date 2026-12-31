@@ -66,13 +66,15 @@ bank's answer, so if the payment failed after the PIN, tap **It failed**.
 Payments without a PIN, such as fingerprint or UPI Lite, are asked about.
 
 **4. Paid somewhere else?** On the UPI app's receipt, tap **Share** and pick
-**Karmify**: the amount, name, date and bank are filled in. For cash, choose
-**Already paid** on the payment screen.
+**Karmify**: the amount, name, date and bank are filled in. For cash or anything
+else, tap **Add payment** on Home. Pick a place you've paid before and Karmify
+fills in how you usually split there.
 
-**5. Or bring in the whole month.** Tap the upload button on Home and choose the
+**5. Or bring in the whole month.** Tap **Import statement** on Home and choose the
 PDF statement from your bank or credit card (or share the PDF to Karmify). It
 reads every payment and works out who each one was for:
-- Names you typed in the UPI note: "dinner rahul amit" is split three ways.
+- Names you typed in the UPI note: "dinner rahul amit" is split three ways. Names
+  it doesn't know yet, like in "pizza me priya", are offered with one tap.
 - What you chose for the same shop before. After the same answer twice, it's
   filled in for you.
 - On phones with Google's Gemini Nano, the phone's own AI model suggests the
@@ -119,7 +121,7 @@ used while the scanner is open, and nothing it sees is saved.
   Karmify gives Google Pay the QR instead, which is allowed up to ₹2,000. The
   other UPI apps we tested don't accept a QR this way.
 - Payments made outside Karmify aren't picked up on their own; import your
-  statement, share the receipt or add them with **Already paid**.
+  statement, share the receipt or tap **Add payment**.
 - Statement layouts tested so far, with made-up statements: HDFC (NetBanking and
   email), SBI (YONO and email), Axis, and HDFC and SBI credit cards. Other banks
   often work too. Scanned statements don't.
