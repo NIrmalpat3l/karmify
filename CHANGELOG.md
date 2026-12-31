@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.8.0: Import your bank statement
+
+- **Import a statement PDF** from your bank or credit card: from Home, from
+  Accounts, or by sharing the PDF to Karmify. Locked PDFs work; Karmify can
+  remember the password, encrypted on the phone.
+- **It says whether it read everything.** The payments are checked against the
+  bank's running balance, line by line.
+- **It fills in who each payment was for**, from the names in your UPI note and
+  from how you sorted the same shop before. One tap answers every payment to a
+  shop, and your answers count for the next statement.
+- **AI suggestions** on phones that have Gemini Nano. The model runs on the
+  phone, its guesses are marked, and it can only name people you know.
+- **Nothing twice.** Payments you already have are matched and confirmed instead
+  of added again, and so are statements you import a second time.
+- **Money in** from a friend can come off what they owe you. Cash withdrawals,
+  card bills and moves between your own accounts become transfers.
+- **Your balance matches the bank's** after an import, and an import can be undone.
+- The payment screen now offers the people you usually split with at that shop.
+- Needs Android 8.0 or later (was 7.0).
+
 ## 0.7.0: Karmify at checkout, and payments that save themselves
 
 - **Karmify in other apps' UPI list.** When another app asks for a UPI payment

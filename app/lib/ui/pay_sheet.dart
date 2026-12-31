@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/categories.dart';
+import '../core/guess.dart';
 import '../core/money.dart';
+import '../core/narration.dart';
 import '../core/note_parser.dart';
 import '../core/receipt_parser.dart';
 import '../data/models.dart';
@@ -67,12 +69,42 @@ class _PaySheetState extends State<PaySheet> {
   late final Paise? _known = widget.txn?.amount ?? widget.pending?.amount ?? widget.receipt?.amount;
   late final _amount = TextEditingController(text: _known == null ? '' : _rupees(_known));
   late final _draft = draftFromNote(widget.txn?.note ?? widget.pending?.note ?? '');
-  late final _desc = TextEditingController(text: _draft.description);
+  late final _desc = TextEditingController(text: _draft.description.isEmpty ? _fromBank : _draft.description);
+
+  /// What you typed in the UPI app, for a payment from a statement.
+  String get _fromBank {
+    final t = widget.txn;
+    if (t == null || t.tagged || t.narration == null) return '';
+    return StoreScope.read(context).guesser.namesIn(readNarration(t.narration!).note).about;
+  }
+
   late final List<String> _with = _draft.people.isEmpty ? [meKey] : [..._draft.people];
   late final Map<String, TextEditingController> _fixed = {
     for (final e in _draft.fixed.entries) e.key: TextEditingController(text: _rupees(e.value)),
   };
   late bool _custom = _draft.fixed.isNotEmpty;
+
+  /// Who this was for the last times, or whose names are in the UPI note.
+  /// Offered until you choose people yourself.
+  Guess? get _usual {
+    if (_with.length != 1 || _with.single != meKey || _draft.people.isNotEmpty || (widget.txn?.tagged ?? false)) return null;
+    final t = widget.txn;
+    final payee = _payee.text.isEmpty ? (_qr?.name ?? t?.counterparty) : _payee.text;
+    final vpa = _vpa.text.isEmpty ? t?.vpa : _vpa.text;
+    final note = t?.narration == null ? null : readNarration(t!.narration!).note;
+    final g = _guesser.guess(at: t?.at ?? DateTime.now(), amount: _paise, payee: payee, vpa: vpa, note: note);
+    return g == null || g.people.every((k) => k == meKey) ? null : g;
+  }
+
+  late final Guesser _guesser = StoreScope.read(context).guesser;
+
+  void _useUsual(Guess g) => setState(() {
+        HapticFeedback.selectionClick();
+        _with
+          ..clear()
+          ..addAll(g.people);
+        if (_desc.text.trim().isEmpty) _desc.text = g.about;
+      });
 
   /// The category you picked; null while Karmify's guess is used.
   late SpendCategory? _picked = widget.txn?.category ?? widget.pending?.category;
@@ -257,26 +289,8 @@ class _PaySheetState extends State<PaySheet> {
   }
 
   Future<void> _newPerson() async {
-    final name = TextEditingController();
     final store = StoreScope.read(context);
-    final typed = await showDialog<String>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text('Add someone', style: display(20, weight: FontWeight.w700)),
-        content: TextField(
-          controller: name,
-          autofocus: true,
-          textCapitalization: TextCapitalization.words,
-          style: body(15),
-          decoration: const InputDecoration(hintText: 'Name'),
-          onSubmitted: (v) => Navigator.pop(c, v),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: Text('Cancel', style: body(14, color: K.muted))),
-          TextButton(onPressed: () => Navigator.pop(c, name.text), child: Text('Add', style: body(14, weight: FontWeight.w700, color: K.lime))),
-        ],
-      ),
-    );
+    final typed = await askName(context);
     final key = keyFromName(typed ?? '');
     if (key.isEmpty || key == meKey || !mounted) return;
     if (!store.people.containsKey(key)) {
@@ -437,12 +451,12 @@ class _PaySheetState extends State<PaySheet> {
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Text(t.party, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(15, weight: FontWeight.w600)),
                           Text(
-                            [if (t.bank != null) '${t.bank} ••${t.account ?? ''}', relTime(t.at)].join(' · '),
+                            [if (t.bank != null) t.account == null ? t.bank! : '${t.bank} ••${t.account}', ?whenOf(t)].join(' · '),
                             style: mono(12, weight: FontWeight.w400, color: K.muted),
                           ),
                         ]),
                       ),
-                      Text(switch (t.source) { 'app' => 'via UPI app', 'pin' || 'seen' => 'saved after PIN', 'receipt' => 'from receipt', _ => 'manual' }, style: body(12, color: K.muted)),
+                      Text(switch (t.source) { 'app' => 'via UPI app', 'pin' || 'seen' => 'saved after PIN', 'receipt' => 'from receipt', 'statement' => 'from statement', _ => 'manual' }, style: body(12, color: K.muted)),
                     ]),
                   )
                 else if (receipt == null && widget.request == null)
@@ -546,8 +560,17 @@ class _PaySheetState extends State<PaySheet> {
                       onChanged: (i) => setState(() => _custom = i == 1),
                     ),
                 ]),
+                if (_usual case final g?)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Pill('${g.why}: ${[for (final k in g.people) k == meKey ? 'You' : store.person(k).name.split(' ').first].join(', ')}',
+                          height: 40, onTap: () => _useUsual(g)),
+                    ),
+                  ),
                 const SizedBox(height: 4),
-                _PeoplePicker(selected: [for (final k in _current.people) if (_with.contains(k) || k == meKey || store.people.containsKey(k)) k], onToggle: _toggle, onAdd: _newPerson),
+                PeoplePicker(selected: [for (final k in _current.people) if (_with.contains(k) || k == meKey || store.people.containsKey(k)) k], onToggle: _toggle, onAdd: _newPerson),
                 AnimatedSize(
                   duration: const Duration(milliseconds: 250),
                   curve: Curves.easeOutCubic,
@@ -865,9 +888,32 @@ class _Dashed extends StatelessWidget {
 }
 
 
+/// Asks for the name of someone new. Null if you change your mind.
+Future<String?> askName(BuildContext context) {
+  final name = TextEditingController();
+  return showDialog<String>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text('Add someone', style: display(20, weight: FontWeight.w700)),
+      content: TextField(
+        controller: name,
+        autofocus: true,
+        textCapitalization: TextCapitalization.words,
+        style: body(15),
+        decoration: const InputDecoration(hintText: 'Name'),
+        onSubmitted: (v) => Navigator.pop(c, v),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c), child: Text('Cancel', style: body(14, color: K.muted))),
+        TextButton(onPressed: () => Navigator.pop(c, name.text), child: Text('Add', style: body(14, weight: FontWeight.w700, color: K.lime))),
+      ],
+    ),
+  );
+}
+
 /// Avatars to tap in and out of a split, most frequent people first.
-class _PeoplePicker extends StatelessWidget {
-  const _PeoplePicker({required this.selected, required this.onToggle, required this.onAdd});
+class PeoplePicker extends StatelessWidget {
+  const PeoplePicker({super.key, required this.selected, required this.onToggle, required this.onAdd});
   final List<String> selected;
   final ValueChanged<String> onToggle;
   final VoidCallback onAdd;

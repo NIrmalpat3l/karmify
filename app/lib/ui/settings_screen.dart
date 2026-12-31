@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../platform/statement_files.dart';
 import '../platform/upi.dart';
 import 'accounts_screen.dart';
 import 'return_setup_screen.dart';
@@ -120,11 +121,28 @@ class SettingsScreen extends StatelessWidget {
             const SectionLabel('Privacy'),
             KCard(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: row(
-                'Stays on this phone',
-                'Karmify never reads your SMS and has no server or account. Your payments, people and balances live only in this app.',
-                last: true,
-              ),
+              child: Column(children: [
+                row(
+                  'Stays on this phone',
+                  'Karmify never reads your SMS and has no server or account. Your payments, statements, people and balances live only in this app.',
+                ),
+                row(
+                  'AI suggestions',
+                  'On phones that have it, Google\'s Gemini Nano suggests who a payment was for. It runs on the phone. Google may collect usage and error data about it, not your payments.',
+                ),
+                row(
+                  'Statement passwords',
+                  'The ones you chose to keep, encrypted on this phone',
+                  last: true,
+                  trailing: TextButton(
+                    onPressed: () async {
+                      await PdfPasswords.forgetAll();
+                      if (context.mounted) toast(context, 'Statement passwords forgotten');
+                    },
+                    child: Text('Forget', style: body(14, weight: FontWeight.w600, color: K.coral)),
+                  ),
+                ),
+              ]),
             ),
           ]),
         ),

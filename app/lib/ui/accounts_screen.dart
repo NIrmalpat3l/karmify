@@ -5,6 +5,7 @@ import '../core/ledger.dart';
 import '../core/money.dart';
 import '../data/models.dart';
 import 'pay_sheet.dart';
+import 'import_screen.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -67,7 +68,10 @@ class AccountsScreen extends StatelessWidget {
                   style: body(14, color: K.muted, height: 1.45),
                 ),
                 const SizedBox(height: 16),
-                Pill('Add an account', style: PillStyle.lime, icon: Icons.add_rounded, onTap: () => AccountEditor.open(context)),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  Pill('Add an account', style: PillStyle.lime, icon: Icons.add_rounded, onTap: () => AccountEditor.open(context)),
+                  Pill('Import a statement', style: PillStyle.ghost, icon: Icons.upload_file_rounded, onTap: () => Navigator.push(context, ImportScreen.route())),
+                ]),
               ]),
             ),
           )
@@ -87,6 +91,11 @@ class AccountsScreen extends StatelessWidget {
                 child: Pill('Money in', style: PillStyle.ghost, icon: Icons.south_west_rounded, expand: true, onTap: () => MoneySheet.open(context, MoneyMode.income)),
               ),
             ]),
+          ),
+          const SizedBox(height: 8),
+          Rise(
+            delay: next(),
+            child: Pill('Import a statement', style: PillStyle.ghost, icon: Icons.upload_file_rounded, expand: true, onTap: () => Navigator.push(context, ImportScreen.route())),
           ),
           for (final kind in AccountKind.values)
             if (active.any((a) => a.kind == kind)) ...[

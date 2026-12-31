@@ -13,7 +13,7 @@ always know what's left in each.
 
 **[⬇ Download Karmify for Android (APK, 45 MB)](https://github.com/NIrmalpat3l/karmify/raw/main/releases/karmify.apk)**
 
-Works on almost every Android phone from the last several years (64-bit, Android 7.0+).
+Works on almost every Android phone from the last several years (64-bit, Android 8.0+).
 Older 32-bit phone? Use [karmify-armv7.apk](https://github.com/NIrmalpat3l/karmify/raw/main/releases/karmify-armv7.apk) instead.
 
 To install: open the downloaded file on your phone and allow installing from
@@ -26,7 +26,7 @@ access** and **Appear on top** let Karmify come back by itself after you pay and
 save the payment without a tap. They show it which app is open, never what's on
 the screen.
 
-> Version 0.7.0. It's signed with a development key: updates install over it,
+> Version 0.8.0. It's signed with a development key: updates install over it,
 > but a future Play Store version would need a fresh install. See
 > [CHANGELOG.md](CHANGELOG.md) for what changed.
 
@@ -69,11 +69,24 @@ Payments without a PIN, such as fingerprint or UPI Lite, are asked about.
 **Karmify**: the amount, name, date and bank are filled in. For cash, choose
 **Already paid** on the payment screen.
 
-**5. Settle up.** The People tab lists what everyone owes. Tap someone to
+**5. Or bring in the whole month.** Tap the upload button on Home and choose the
+PDF statement from your bank or credit card (or share the PDF to Karmify). It
+reads every payment and works out who each one was for:
+- Names you typed in the UPI note: "dinner rahul amit" is split three ways.
+- What you chose for the same shop before. After the same answer twice, it's
+  filled in for you.
+- On phones with Google's Gemini Nano, the phone's own AI model suggests the
+  rest. AI guesses are always marked and never saved unless you accept them.
+
+You tap who the others were for, once per shop, and save. Payments already in
+Karmify are matched, not added twice, and the account ends on your bank's own
+balance. You can undo the import right after saving.
+
+**6. Settle up.** The People tab lists what everyone owes. Tap someone to
 see every payment you shared, remind them on WhatsApp, pay what you owe, or
 settle up (and pick the account the money went into).
 
-**6. Know what's in each account.** On the Accounts tab, add your bank accounts,
+**7. Know what's in each account.** On the Accounts tab, add your bank accounts,
 cash, wallets and credit cards with their current balance. Each payment comes
 out of one (Karmify picks the last one you used), so every balance stays up to
 date. You can also:
@@ -85,7 +98,7 @@ date. You can also:
 
 Tap any payment to change its split, category or account, or delete it.
 
-**7. See where it went.** Activity shows each month's transactions by date.
+**8. See where it went.** Activity shows each month's transactions by date.
 Switch to **Spending** to see the month's total next to last month's, and a
 bar per category. Tap a category to see its payments.
 
@@ -93,7 +106,11 @@ bar per category. Tap a category to see its payments.
 
 Everything stays on your phone, in a local database. There is no server, no
 account and no analytics. Karmify never reads your SMS. Shared receipts are read
-on the phone by Google's ML Kit and the picture is deleted right after. The camera is only
+on the phone by Google's ML Kit and the picture is deleted right after. Statement
+PDFs are read on the phone too, and Karmify deletes its copy. Their passwords are
+kept only if you say so, encrypted on the phone. AI suggestions come from a model
+that runs on the phone; Google may collect usage and error data about it, but not
+your payments. The camera is only
 used while the scanner is open, and nothing it sees is saved.
 
 ## Good to know
@@ -101,8 +118,11 @@ used while the scanner is open, and nothing it sees is saved.
 - NPCI doesn't allow payment links from other apps to **personal** UPI IDs.
   Karmify gives Google Pay the QR instead, which is allowed up to ₹2,000. The
   other UPI apps we tested don't accept a QR this way.
-- Payments made outside Karmify aren't picked up on their own; share the
-  receipt or add them with **Already paid**.
+- Payments made outside Karmify aren't picked up on their own; import your
+  statement, share the receipt or add them with **Already paid**.
+- Statement layouts tested so far, with made-up statements: HDFC (NetBanking and
+  email), SBI (YONO and email), Axis, and HDFC and SBI credit cards. Other banks
+  often work too. Scanned statements don't.
 - Android only. iOS doesn't let apps hand payments to other UPI apps this way.
 
 ## Build it yourself
@@ -111,7 +131,7 @@ Requires Flutter 3.35+ and the Android SDK.
 
 ```
 cd app
-flutter test                     # note, UPI, category and balance tests
+flutter test                     # downloads a PDF library the first time
 flutter run                      # on a connected phone with USB debugging
 flutter build apk --release --split-per-abi
 ```

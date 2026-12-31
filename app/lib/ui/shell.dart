@@ -6,6 +6,7 @@ import 'accounts_screen.dart';
 import 'activity_screen.dart';
 import 'done_screen.dart';
 import 'home_screen.dart';
+import 'import_screen.dart';
 import 'pay_sheet.dart';
 import 'people_screen.dart';
 import 'receipt_intake.dart';
@@ -41,6 +42,9 @@ class _ShellState extends State<Shell> {
         },
         onReceipt: (lines) {
           if (mounted) takeReceipt(context, lines);
+        },
+        onStatement: (file) {
+          if (mounted) Navigator.of(context).push(ImportScreen.route(file: file));
         },
       );
       _askAgain();

@@ -11,9 +11,10 @@ class AppDb {
 
   static Future<AppDb> open() async {
     final path = p.join(await getDatabasesPath(), 'karmify.db');
-    final db = await openDatabase(path, version: 3, onUpgrade: (db, from, _) async {
+    final db = await openDatabase(path, version: 4, onUpgrade: (db, from, _) async {
       if (from < 2) await _addAccounts(db);
       if (from < 3) await _addCategories(db);
+      if (from < 4) await _addImports(db);
     }, onCreate: (db, _) async {
       await db.execute('''CREATE TABLE people(
         key TEXT PRIMARY KEY, name TEXT NOT NULL, vpa TEXT, color INTEGER NOT NULL DEFAULT 0)''');
@@ -29,6 +30,7 @@ class AppDb {
       await db.execute('CREATE INDEX idx_entries_txn ON entries(txn_id)');
       await _addAccounts(db);
       await _addCategories(db);
+      await _addImports(db);
     });
     return AppDb._(db);
   }
@@ -57,6 +59,19 @@ class AppDb {
     }
   }
 
+  /// Version 4: which statement lines have been imported, so importing the same
+  /// statement again adds nothing twice.
+  static Future<void> _addImports(Database db) async {
+    await db.execute('CREATE TABLE imported(key TEXT PRIMARY KEY, txn_id INTEGER NOT NULL)');
+    await db.execute('ALTER TABLE txns ADD COLUMN narration TEXT');
+  }
+
+  Future<Map<String, int>> imported() async =>
+      {for (final r in await _db.query('imported')) r['key'] as String: r['txn_id'] as int};
+
+  /// Runs [work] in a single step: all of it is saved, or none.
+  Future<T> all<T>(Future<T> Function(Transaction tx) work) => _db.transaction(work);
+
   Future<List<Account>> accounts() async => (await _db.query('accounts', orderBy: 'archived, id')).map(Account.fromRow).toList();
 
   Future<int> saveAccount(Account a) async {
@@ -70,6 +85,7 @@ class AppDb {
   /// Deletes a transaction and the splits that came from it.
   Future<void> deleteTxn(int id) => _db.transaction((tx) async {
         await tx.delete('entries', where: 'txn_id = ?', whereArgs: [id]);
+        await tx.delete('imported', where: 'txn_id = ?', whereArgs: [id]);
         await tx.delete('txns', where: 'id = ?', whereArgs: [id]);
       });
 
@@ -104,9 +120,9 @@ class AppDb {
       });
 
   /// Adds a payment together with its splits.
-  Future<int> insertPayment(Txn t, List<Entry> Function(int id) splits) => _db.transaction((tx) => _insertPayment(tx, t, splits));
+  Future<int> insertPayment(Txn t, List<Entry> Function(int id) splits) => _db.transaction((tx) => insertIn(tx, t, splits));
 
-  static Future<int> _insertPayment(Transaction tx, Txn t, List<Entry> Function(int id) splits) async {
+  static Future<int> insertIn(Transaction tx, Txn t, List<Entry> Function(int id) splits) async {
     final id = await tx.insert('txns', t.toRow()..remove('id'));
     for (final e in splits(id)) {
       await tx.insert('entries', e.toRow()..remove('id'));
@@ -151,11 +167,11 @@ class AppDb {
         } else {
           await tx.update('meta', {'v': taken.left}, where: 'k = ?', whereArgs: ['pending']);
         }
-        return (id: await _insertPayment(tx, t, splits), waiting: taken.left);
+        return (id: await insertIn(tx, t, splits), waiting: taken.left);
       });
 
   Future<void> wipe() => _db.transaction((tx) async {
-        for (final t in ['people', 'txns', 'entries', 'meta', 'accounts']) {
+        for (final t in ['people', 'txns', 'entries', 'meta', 'accounts', 'imported']) {
           await tx.delete(t);
         }
       });

@@ -59,7 +59,7 @@
                 <data android:scheme="upi" android:host="pay"/>
             </intent-filter>
         </activity>
-        <!-- "Karmify" in the Share menu, for UPI receipts. -->
+        <!-- "Karmify" in the Share menu, for UPI receipts and bank statements. -->
         <activity
             android:name=".ShareActivity"
             android:exported="true"
@@ -76,6 +76,11 @@
                 <action android:name="android.intent.action.SEND"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="text/plain"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/pdf"/>
             </intent-filter>
         </activity>
         <service

@@ -15,7 +15,7 @@ class Txn {
   final DateTime at;
   final Paise amount;
   final bool isDebit;
-  final String source; // 'sms' | 'app' | 'pin' | 'seen' | 'receipt' | 'manual'
+  final String source; // 'sms' | 'app' | 'pin' | 'seen' | 'receipt' | 'statement' | 'manual'
   final String? bank;
   final String? account;
   final String? vpa;
@@ -29,6 +29,7 @@ class Txn {
   final int? accountId; // money left (or, for income, arrived in) this account
   final int? toAccountId; // transfers only
   final SpendCategory? category; // payments only
+  final String? narration; // the bank's own text, from a statement
 
   const Txn({
     this.id,
@@ -49,7 +50,11 @@ class Txn {
     this.accountId,
     this.toAccountId,
     this.category,
+    this.narration,
   });
+
+  /// A statement gives the day but no time.
+  bool get hasTime => source != 'statement' || at.hour != 0 || at.minute != 0;
 
   bool get tagged => note != null;
   bool get isPayment => kind == TxnKind.payment;
@@ -83,6 +88,7 @@ class Txn {
         'account_id': accountId,
         'to_account_id': toAccountId,
         'category': category?.name,
+        'narration': narration,
       };
 
   static Txn fromRow(Map<String, Object?> r) => Txn(
@@ -104,6 +110,7 @@ class Txn {
         accountId: r['account_id'] as int?,
         toAccountId: r['to_account_id'] as int?,
         category: SpendCategory.byName(r['category'] as String?),
+        narration: r['narration'] as String?,
       );
 
   Txn copyWith({String? note, Paise? myShare, String? via, String? counterparty, String? vpa, SpendCategory? category}) =>
@@ -116,6 +123,18 @@ class Txn {
 
   /// Same transaction, moved to another account (null: no account).
   Txn withAccount(int? id) => _copy(accountId: () => id);
+
+  /// The same payment with what the bank's statement adds to it.
+  Txn withStatement({required int accountId, String? counterparty, String? vpa, String? reference, String? narration, String? bank}) => Txn.fromRow({
+        ...toRow(),
+        'account_id': this.accountId ?? accountId,
+        'counterparty': this.counterparty ?? counterparty,
+        'vpa': this.vpa ?? vpa,
+        'reference': this.reference ?? reference,
+        'narration': narration,
+        'bank': this.bank ?? bank,
+        if (byPin) 'source': 'statement', // the bank says it went through
+      });
 
   Txn _copy({String? note, Paise? myShare, String? via, String? counterparty, String? vpa, int? Function()? accountId, SpendCategory? category, String? source, String? reference}) => Txn(
         id: id,
@@ -136,6 +155,7 @@ class Txn {
         accountId: accountId != null ? accountId() : this.accountId,
         toAccountId: toAccountId,
         category: category ?? this.category,
+        narration: narration,
       );
 }
 

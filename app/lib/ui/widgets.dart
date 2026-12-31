@@ -239,6 +239,16 @@ String relTime(DateTime t) {
   return '${t.day} ${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][t.month - 1]}';
 }
 
+/// When a payment was made. Statements give the day but no time, so theirs
+/// says "today" rather than "14h", and nothing under a date header.
+String? whenOf(Txn t, {bool showTime = false}) {
+  if (t.hasTime) return showTime ? clock(t.at) : relTime(t.at);
+  if (showTime) return null;
+  final now = DateTime.now();
+  final days = DateTime(now.year, now.month, now.day).difference(t.at).inHours / 24;
+  return days < 1 ? 'today' : days < 2 ? 'yesterday' : relTime(t.at);
+}
+
 /// One row in a list of payments.
 class TxnTile extends StatelessWidget {
   const TxnTile(this.t, {super.key, this.onTap, this.viewingAccount, this.showTime = false});
@@ -267,7 +277,7 @@ class TxnTile extends StatelessWidget {
       final to = store.account(t.toAccountId)?.name;
       final incoming = viewingAccount != null && viewingAccount == t.toAccountId;
       title = t.note ?? 'Transfer';
-      sub = ['${from ?? '?'} → ${to ?? '?'}', showTime ? clock(t.at) : relTime(t.at)].join(' · ');
+      sub = ['${from ?? '?'} → ${to ?? '?'}', ?whenOf(t, showTime: showTime)].join(' · ');
       icon = Icons.swap_horiz_rounded;
       mark = K.muted;
       sign = viewingAccount == null ? '' : (incoming ? '+' : '−');
@@ -290,7 +300,7 @@ class TxnTile extends StatelessWidget {
         ?who,
         ?shownFrom,
         ?via,
-        showTime ? clock(t.at) : relTime(t.at),
+        ?whenOf(t, showTime: showTime),
       ].join(' · ');
       icon = !t.isDebit
           ? Icons.south_west_rounded

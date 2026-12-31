@@ -4,6 +4,7 @@ import '../core/money.dart';
 import '../data/models.dart';
 import 'done_screen.dart';
 import 'accounts_screen.dart';
+import 'import_screen.dart';
 import 'pay_sheet.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -83,6 +84,7 @@ class _Header extends StatelessWidget {
             ])),
           ]),
         ),
+        RoundIconButton(icon: Icons.upload_file_rounded, label: 'Import a statement', onTap: () => Navigator.push(context, ImportScreen.route())),
       ]);
 }
 
@@ -235,7 +237,7 @@ class _UntaggedCard extends StatelessWidget {
             Text('${inr(t.amount)} to ${t.party}', maxLines: 1, overflow: TextOverflow.ellipsis, style: body(15, weight: FontWeight.w600)),
             const SizedBox(height: 2),
             Text(
-              [if (t.bank != null) '${t.bank}${t.account != null ? ' ••${t.account}' : ''}', relTime(t.at)].join(' · '),
+              [if (t.bank != null) '${t.bank}${t.account != null ? ' ••${t.account}' : ''}', ?whenOf(t)].join(' · '),
               style: mono(12, weight: FontWeight.w400, color: K.muted),
             ),
           ]),
@@ -294,10 +296,11 @@ class _EmptyCard extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Nothing here yet', style: display(24, weight: FontWeight.w700)),
         const SizedBox(height: 8),
-        Text('Tap the lime button to scan a QR and pay. Already paid somewhere else? Record it from the same screen.',
+        Text('Start with last month: import your bank statement and say who each payment was for. Or tap the lime button to scan a QR and pay.',
             style: body(14, color: K.muted, height: 1.45)),
         const SizedBox(height: 16),
         Wrap(spacing: 8, runSpacing: 8, children: [
+          Pill('Import a statement', style: PillStyle.lime, icon: Icons.upload_file_rounded, onTap: () => Navigator.push(context, ImportScreen.route())),
           Pill('Try sample data', style: PillStyle.ghost, onTap: () => store.loadSample()),
         ]),
       ]),

@@ -18,11 +18,15 @@ import java.io.File
 /**
  * Karmify itself. On top of paying through UPI apps ([UpiActivity]):
  *  - karmify/scan : scan a QR code with Google's code scanner
- *  - karmify/share: read a receipt shared from another app, on the phone
+ *  - karmify/share: read a receipt or statement shared from another app, on the phone
+ *  - karmify/statement: pick a statement PDF ([StatementBridge])
+ *  - karmify/ai: the phone's own AI model ([PhoneModel])
  */
 class MainActivity : UpiActivity() {
     private var shareChannel: MethodChannel? = null
     private var shareReady = false // Dart is listening
+    private var statements: StatementBridge? = null
+    private var phoneModel: PhoneModel? = null
 
     /** Never from the intent: other apps could fake a checkout with it. */
     override fun getDartEntrypointArgs(): List<String>? = null
@@ -30,6 +34,8 @@ class MainActivity : UpiActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        statements = StatementBridge(this, messenger)
+        phoneModel = PhoneModel(messenger)
 
         MethodChannel(messenger, "karmify/scan").setMethodCallHandler { call, result ->
             when (call.method) {
@@ -83,6 +89,19 @@ class MainActivity : UpiActivity() {
         }
     }
 
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        phoneModel?.close()
+        phoneModel = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (statements?.onResult(requestCode, resultCode, data) == true) return
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         readShared()
@@ -91,6 +110,7 @@ class MainActivity : UpiActivity() {
     /** Reads a waiting shared receipt and sends its text to Dart. */
     private fun readShared() {
         if (!shareReady) return // picked up when Dart says it's ready
+        ShareInbox.takeStatement()?.let { shareChannel?.invokeMethod("statement", it) }
         val (file, words) = ShareInbox.take(this) ?: return
         if (file == null) {
             shareChannel?.invokeMethod("shared", mapOf("text" to words))

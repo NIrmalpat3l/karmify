@@ -2,18 +2,26 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:sqflite/sqflite.dart' show ConflictAlgorithm;
 
 import '../core/categories.dart';
+import '../core/guess.dart';
 import '../core/ledger.dart';
 import '../core/money.dart';
+import '../core/narration.dart';
 import '../core/note_parser.dart';
+import '../core/statement.dart';
 import '../platform/upi.dart';
 import 'db.dart';
 import 'models.dart';
+import 'statement_import.dart';
 
 /// How handing a payment to a UPI app went. [status] is the app's own reply,
 /// null when it doesn't give one; [txn] is set once it's saved.
 typedef Handoff = ({bool opened, bool filled, UpiStatus? status, Txn? txn});
+
+/// What an import did. [undo] puts everything back as it was.
+typedef Imported = ({int added, int completed, int unsorted, Account account, bool balanced, Future<void> Function() undo});
 
 /// App state. Everything is small enough to keep in memory; the database is
 /// the source of truth and is reloaded after every change.
@@ -589,6 +597,193 @@ class Store extends ChangeNotifier {
       return all.isEmpty ? null : PendingPayment.encodeList(all);
     });
     if (mine == _waitingEdits) waiting = PendingPayment.decodeList(saved);
+  }
+
+  // ---------- statements ----------
+
+  /// What Karmify has learned from the payments you sorted.
+  Guesser get guesser => Guesser(StatementImport.pastPayments(txns), [for (final p in peopleList) (key: p.key, name: p.name, vpa: p.vpa)]);
+
+  /// Lines up [s] with what's already here, for you to review. [account] has no
+  /// id if it still has to be added.
+  Future<StatementImport> review(Statement s, Account account) async {
+    await _reload();
+    return StatementImport(
+        statement: s, account: account, txns: txns, people: peopleList, accounts: accounts, balances: balances, imported: await _db.imported());
+  }
+
+  /// Saves a reviewed statement in one step: all of it or nothing.
+  Future<Imported> saveImport(StatementImport imp) async {
+    final items = imp.toSave.reversed.toList(); // oldest first
+    final s = imp.statement;
+    final known = people.keys.toSet();
+    await _ensurePeople({for (final i in items) ...[?i.person, if (i.sorted) ...i.people]});
+    for (final i in items) {
+      // Next time their UPI ID is enough to recognise them.
+      final p = people[i.person] ?? (i.person == null ? null : (await _db.people()).where((p) => p.key == i.person).firstOrNull);
+      if (p != null && p.vpa == null && i.text.vpa != null && !i.text.cut) await _db.upsertPerson(p.copyWith(vpa: i.text.vpa));
+    }
+
+    final added = <int>[], keys = <String>[], before = <Map<String, Object?>>[], entriesBefore = <Map<String, Object?>>[];
+    final balanced = !s.card && s.rows.isNotEmpty && s.wrong == 0 && s.unread == 0 && s.rows.last.balance != null;
+    String? anchorBefore, anchorKey;
+    final id = await _db.all((tx) async {
+      final id = imp.account.id ?? await tx.insert('accounts', imp.account.toRow()..remove('id'));
+      for (final i in items) {
+        final old = i.match;
+        final int txn;
+        if (old == null) {
+          final (t, splits) = _fromStatement(i, id, s.bank);
+          txn = await AppDb.insertIn(tx, t, splits);
+          added.add(txn);
+        } else {
+          txn = old.id!;
+          // As it is now: another line may have changed it already.
+          final row = (await tx.query('txns', where: 'id = ?', whereArgs: [txn])).firstOrNull;
+          if (row == null) continue;
+          before.add(row);
+          entriesBefore.addAll(await tx.query('entries', where: 'txn_id = ?', whereArgs: [txn]));
+          final now = Txn.fromRow(row);
+          final otherEnd = !now.isTransfer && now.isDebit != i.row.debit;
+          if (otherEnd) {
+            // The same money in two accounts of yours: you moved it.
+            await tx.update('txns', {
+              'kind': TxnKind.transfer.name,
+              'debit': 1,
+              'account_id': i.row.debit ? id : now.accountId,
+              'to_account_id': i.row.debit ? now.accountId : id,
+              'note': null,
+              'my_share': 0,
+              'category': null,
+            }, where: 'id = ?', whereArgs: [txn]);
+            await tx.delete('entries', where: 'txn_id = ?', whereArgs: [txn]);
+          } else if (!now.isTransfer) {
+            var t = now.withStatement(accountId: id, counterparty: i.text.payee, vpa: i.text.cut ? null : i.text.vpa,
+                reference: i.text.reference, narration: i.row.narration, bank: s.bank);
+            if (!now.tagged && now.isPayment && i.sorted) {
+              final (sorted, splits) = _sorted(t, i);
+              t = sorted;
+              for (final e in splits(txn)) {
+                await tx.insert('entries', e.toRow()..remove('id'));
+              }
+            }
+            await tx.update('txns', t.toRow()..remove('id'), where: 'id = ?', whereArgs: [txn]);
+          }
+        }
+        keys.add('$id|${i.key}');
+        await tx.insert('imported', {'key': '$id|${i.key}', 'txn_id': txn});
+      }
+
+      // Next time its number is enough to recognise it.
+      if (imp.account.id != null && (imp.account.last4 ?? '').isEmpty && s.last4 != null) {
+        await tx.update('accounts', {'last4': s.last4}, where: 'id = ?', whereArgs: [id]);
+      }
+
+      // Start the account so that it ends on the bank's own closing balance.
+      // The latest statement decides.
+      if (balanced) {
+        anchorKey = 'closing_$id';
+        final r = await tx.query('meta', where: 'k = ?', whereArgs: [anchorKey]);
+        anchorBefore = r.isEmpty ? null : r.first['v'] as String?;
+        final mine = (day: s.rows.last.date, balance: s.rows.last.balance!);
+        final last = anchorBefore?.split('|').map(int.parse).toList();
+        final use = last != null && last[0] > mine.day.millisecondsSinceEpoch ? (day: DateTime.fromMillisecondsSinceEpoch(last[0]), balance: last[1]) : mine;
+        final after = DateTime(use.day.year, use.day.month, use.day.day + 1);
+        // Paid on that last day but not on the statement: it came later, so the
+        // closing balance doesn't have it yet.
+        final onIt = {for (final r in await tx.query('imported', columns: ['txn_id'], where: 'key LIKE ?', whereArgs: ['$id|%'])) r['txn_id']};
+        final all = (await tx.query('txns', where: '(account_id = ? OR to_account_id = ?) AND at < ?', whereArgs: [id, id, after.millisecondsSinceEpoch]))
+            .map(Txn.fromRow)
+            .where((t) => t.at.isBefore(use.day) || onIt.contains(t.id));
+        final moved = accountBalances([Account(id: id, name: '', kind: AccountKind.bank)], all)[id]!;
+        await tx.update('accounts', {'opening': use.balance - moved}, where: 'id = ?', whereArgs: [id]);
+        await tx.insert('meta', {'k': anchorKey, 'v': '${use.day.millisecondsSinceEpoch}|${use.balance}'}, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      return id;
+    });
+    await _reload();
+
+    Future<void> undo() async {
+      await _db.all((tx) async {
+        for (final t in added) {
+          await tx.delete('entries', where: 'txn_id = ?', whereArgs: [t]);
+          await tx.delete('txns', where: 'id = ?', whereArgs: [t]);
+        }
+        for (final k in keys) {
+          await tx.delete('imported', where: 'key = ?', whereArgs: [k]);
+        }
+        final put = <Object?>{};
+        for (final row in before) {
+          if (!put.add(row['id'])) continue; // the first one is the oldest
+          await tx.delete('entries', where: 'txn_id = ?', whereArgs: [row['id']]);
+          await tx.insert('txns', row, conflictAlgorithm: ConflictAlgorithm.replace);
+          for (final e in entriesBefore.where((e) => e['txn_id'] == row['id'])) {
+            await tx.insert('entries', e, conflictAlgorithm: ConflictAlgorithm.replace);
+          }
+        }
+        if (anchorKey != null) {
+          await tx.delete('meta', where: 'k = ?', whereArgs: [anchorKey]);
+          if (anchorBefore != null) await tx.insert('meta', {'k': anchorKey, 'v': anchorBefore});
+        }
+        if (imp.account.id == null) {
+          await tx.delete('accounts', where: 'id = ?', whereArgs: [id]);
+        } else {
+          await tx.update('accounts', {'opening': imp.account.opening, 'last4': imp.account.last4}, where: 'id = ?', whereArgs: [id]);
+        }
+        final left = {for (final e in await tx.query('entries', columns: ['person'], distinct: true)) e['person']};
+        for (final p in await tx.query('people', columns: ['key'])) {
+          if (!known.contains(p['key']) && !left.contains(p['key'])) await tx.delete('people', where: 'key = ?', whereArgs: [p['key']]);
+        }
+      });
+      await _reload();
+    }
+
+    return (
+      added: added.length,
+      completed: before.length,
+      unsorted: imp.unsorted,
+      account: account(id)!,
+      balanced: balanced,
+      undo: undo,
+    );
+  }
+
+  /// A new line of the statement as a payment, income or transfer.
+  (Txn, List<Entry> Function(int id)) _fromStatement(ImportItem i, int accountId, String? bank) {
+    final r = i.row, n = i.text;
+    final t = Txn(
+      at: r.at,
+      amount: r.amount,
+      isDebit: r.debit,
+      source: 'statement',
+      bank: bank,
+      kind: i.kind,
+      accountId: i.kind == TxnKind.transfer && !r.debit ? i.other : accountId,
+      toAccountId: i.kind != TxnKind.transfer ? null : (r.debit ? i.other : accountId),
+      counterparty: n.payee,
+      vpa: n.cut ? null : n.vpa,
+      reference: n.reference,
+      via: n.channel == Channel.upi ? 'UPI' : null,
+      narration: r.narration,
+      category: i.kind == TxnKind.payment ? i.category : null,
+    );
+    if (i.kind == TxnKind.transfer || (i.kind == TxnKind.payment && !i.sorted)) return (t, (_) => const []);
+    if (i.kind == TxnKind.income && i.person == null) return (t, (_) => const []);
+    return _sorted(t, i);
+  }
+
+  (Txn, List<Entry> Function(int id)) _sorted(Txn t, ImportItem i) {
+    final who = i.person;
+    if (who == null) return _split(t, i.note, i.category);
+    final name = person(who).name;
+    final done = t.isDebit ? t.copyWith(note: 'Paid back $name', myShare: t.amount, category: i.category) : t.copyWith(note: 'Paid you back');
+    return (
+      done,
+      (id) => [
+            Entry(person: who, amount: t.isDebit ? t.amount : -t.amount, txnId: id, kind: t.isDebit ? 'settle' : 'received', at: t.at,
+                memo: t.isDebit ? 'You paid back' : 'Paid you back'),
+          ],
+    );
   }
 
   // ---------- people ----------
