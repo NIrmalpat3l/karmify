@@ -405,7 +405,7 @@ class _ImportScreenState extends State<ImportScreen> {
     final imp = _import!, s = _statement!;
     final questions = imp.questions;
     final filled = imp.at(Place.filled), moneyIn = imp.at(Place.moneyIn), known = imp.at(Place.known);
-    final n = imp.newCount, more = imp.completes;
+    final n = imp.newCount, more = imp.completes, fix = imp.fixes;
     final first = s.rows.first.date, last = s.rows.last.date;
     final untouched = questions.where((q) => q.first.guess == null).length;
 
@@ -425,7 +425,15 @@ class _ImportScreenState extends State<ImportScreen> {
             ]),
           ),
           const SizedBox(height: 14),
-          _Trust(s),
+          _Trust(s, imp),
+          if (imp.fixes > 0) ...[
+            const SizedBox(height: 10),
+            _Note(Icons.build_circle_outlined, '${imp.fixes} ${imp.fixes == 1 ? 'payment was' : 'payments were'} saved the wrong way round before. Saving puts ${imp.fixes == 1 ? 'it' : 'them'} right.'),
+          ],
+          if (imp.newAccounts.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _Note(Icons.account_balance_outlined, 'Some were paid from ${_and([for (final a in imp.newAccounts.values) a.label])}. Saving adds ${imp.newAccounts.length == 1 ? 'that account' : 'those accounts'} too.'),
+          ],
           if (questions.isNotEmpty) ...[
             const SizedBox(height: 26),
             Text('Who was this for?', style: display(22, weight: FontWeight.w700)),
@@ -475,7 +483,7 @@ class _ImportScreenState extends State<ImportScreen> {
               count: known.length,
               hint: 'Not added again',
               open: false,
-              children: [for (final i in known) _Line(i)],
+              children: [for (final i in known) _Line(i, onTap: imp.canTurn(i) ? () => _bottomSheet(_KnownSheet(item: i, import: imp)) : null)],
             ),
           ],
         ]),
@@ -490,11 +498,11 @@ class _ImportScreenState extends State<ImportScreen> {
               child: Text('${imp.unsorted} without an answer will wait on Home', style: body(13, color: K.muted)),
             ),
           Pill(
-            n > 0 ? 'Save $n ${n == 1 ? 'payment' : 'payments'}' : more > 0 ? 'Update $more ${more == 1 ? 'payment' : 'payments'}' : 'Nothing new in this statement',
+            fix > 0 ? (n > 0 ? 'Save $n and fix $fix' : 'Fix $fix ${fix == 1 ? 'payment' : 'payments'}') : n > 0 ? 'Save $n ${n == 1 ? 'payment' : 'payments'}' : more > 0 ? 'Update $more ${more == 1 ? 'payment' : 'payments'}' : 'Nothing new in this statement',
             style: PillStyle.lime,
             height: 56,
             expand: true,
-            onTap: _saving || n + more == 0 ? null : _save,
+            onTap: _saving || n + more + fix == 0 ? null : _save,
           ),
         ]),
       ),
@@ -574,7 +582,7 @@ class _Choose extends StatelessWidget {
           Rise(
             delay: stagger(1, stepMs: 60),
             child: Column(children: [
-              step(Icons.picture_as_pdf_outlined, 'Choose your statement', 'The PDF from your bank\'s app, website or email. Bank accounts and credit cards both work.'),
+              step(Icons.picture_as_pdf_outlined, 'Choose your statement', 'The PDF from your bank\'s app, website or email, or the one from Google Pay, PhonePe or Paytm. Credit cards work too.'),
               step(Icons.auto_awesome_rounded, 'Karmify fills in what it can', 'Names you typed in the UPI note, and people you usually split with at each place.'),
               step(Icons.touch_app_outlined, 'You tap who the rest were for', 'One tap covers every payment to the same place.'),
             ]),
@@ -645,18 +653,24 @@ class _Tag extends StatelessWidget {
 /// Whether what was read can be relied on, checked against the bank's own
 /// running balance.
 class _Trust extends StatelessWidget {
-  const _Trust(this.s);
+  const _Trust(this.s, this.imp);
   final Statement s;
+  final StatementImport imp;
   @override
   Widget build(BuildContext context) {
     final wrong = s.wrong + s.unread;
     final n = s.rows.length;
-    final spent = s.rows.where((r) => r.debit).fold<int>(0, (a, r) => a + r.amount);
+    int sum(bool out) => imp.items.where((i) => i.row.debit == out).fold<int>(0, (a, i) => a + i.row.amount);
+    final spent = sum(true), got = sum(false);
+    final unsure = imp.items.where((i) => !i.row.sure && !i.byYou).length;
+    final proven = !imp.anyTurned && (s.addsUp || (s.totalsSeen && unsure == 0));
     final (IconData icon, Color color, String title, String sub) = wrong > 0
         ? (Icons.error_outline_rounded, K.coral, '$wrong ${wrong == 1 ? 'line doesn\'t' : 'lines don\'t'} add up', 'Compare the payments with your PDF before saving')
-        : s.addsUp
-            ? (Icons.verified_outlined, K.lime, 'All $n lines read', s.closingSeen ? 'They add up to your bank\'s closing balance of ${inr(s.rows.last.balance!)}' : 'They add up to ${inr(s.rows.last.balance!)}. Check that\'s your closing balance')
-            : (Icons.info_outline_rounded, K.blue, '$n ${n == 1 ? 'line' : 'lines'} read', s.card ? 'You spent ${inr(spent)}. Check it against your card bill' : 'You spent ${inr(spent)}');
+        : proven
+            ? (Icons.verified_outlined, K.lime, 'All $n lines read', !s.addsUp ? 'They add up to the totals on the statement' : s.closingSeen ? 'They add up to your bank\'s closing balance of ${inr(s.rows.last.balance!)}' : 'They add up to ${inr(s.rows.last.balance!)}. Check that\'s your closing balance')
+            : unsure > 0
+                ? (Icons.help_outline_rounded, K.coral, 'Money in or out?', 'This statement doesn\'t say for $unsure ${unsure == 1 ? 'line' : 'lines'}, so check ${unsure == 1 ? 'it' : 'them'} before saving')
+                : (Icons.info_outline_rounded, K.blue, '$n ${n == 1 ? 'line' : 'lines'} read', '${inr(spent)} out, ${inr(got)} in. ${s.card ? 'Check it against your card bill' : 'Check that this looks right'}');
     return KCard(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       child: Row(children: [
@@ -667,11 +681,73 @@ class _Trust extends StatelessWidget {
             Text(title, style: body(15, weight: FontWeight.w600)),
             const SizedBox(height: 1),
             Text(sub, style: body(13, color: K.muted, height: 1.35)),
+            if (!proven && !s.addsUp) ...[
+              const SizedBox(height: 10),
+              Pill('Swap all in and out', style: PillStyle.ghost, icon: Icons.swap_vert_rounded, height: 44, onTap: () {
+                HapticFeedback.selectionClick();
+                imp.turnAll();
+              }),
+            ],
           ]),
         ),
       ]),
     );
   }
+}
+
+class _Note extends StatelessWidget {
+  const _Note(this.icon, this.text);
+  final IconData icon;
+  final String text;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(icon, size: 17, color: K.lime),
+          const SizedBox(width: 10),
+          Expanded(child: Text(text, style: body(13, color: K.muted, height: 1.4))),
+        ]),
+      );
+}
+
+/// Turns a line around: money in becomes money out.
+class _Turn extends StatelessWidget {
+  const _Turn(this.group, this.import);
+  final List<ImportItem> group;
+  final StatementImport import;
+  @override
+  Widget build(BuildContext context) => Center(
+        child: TextButton.icon(
+          onPressed: () {
+            HapticFeedback.selectionClick();
+            Navigator.pop(context);
+            import.turn(group);
+          },
+          icon: const Icon(Icons.swap_vert_rounded, size: 18, color: K.muted),
+          label: Text(group.first.row.debit ? 'This was money in' : 'This was money out', style: body(14, weight: FontWeight.w600, color: K.muted)),
+        ),
+      );
+}
+
+/// A line that's already saved. All there is to change is its direction.
+class _KnownSheet extends StatelessWidget {
+  const _KnownSheet({required this.item, required this.import});
+  final ImportItem item;
+  final StatementImport import;
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: Text(item.payee, maxLines: 2, overflow: TextOverflow.ellipsis, style: display(24, weight: FontWeight.w700))),
+          const SizedBox(width: 12),
+          Text('${item.row.debit ? '−' : '+'}${inr(item.row.amount)}', style: mono(18, color: item.row.debit ? K.text : K.blue)),
+        ]),
+        const SizedBox(height: 6),
+        Text(item.row.narration, maxLines: 3, overflow: TextOverflow.ellipsis, style: mono(11, weight: FontWeight.w400, color: K.faint)),
+        const SizedBox(height: 16),
+        Text('Saved as money ${item.row.debit ? 'out' : 'in'}.', style: body(14, color: K.muted)),
+        const SizedBox(height: 8),
+        _Turn([item], import),
+      ]);
 }
 
 class _ModelLine extends StatelessWidget {
@@ -748,6 +824,7 @@ class _Question extends StatelessWidget {
                   if (group.length > 1) '${group.length} payments' else _day(i.row.date),
                   if (i.text.note case final t?) '“$t”' else if (i.about.isNotEmpty) i.about,
                   if (i.category != SpendCategory.other) i.category.label,
+                  if (i.wrong != null) 'was saved as money in',
                 ].join(' · '),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
@@ -767,6 +844,11 @@ class _Question extends StatelessWidget {
             _Answer('I paid $name back', onTap: () {
               HapticFeedback.selectionClick();
               imp.settleWith(group, friend);
+            }),
+          if (!i.row.sure)
+            _Answer('It was money in', icon: Icons.swap_vert_rounded, onTap: () {
+              HapticFeedback.selectionClick();
+              imp.turn(group);
             }),
           _Answer('Choose…', onTap: onEdit),
         ]),
@@ -877,7 +959,7 @@ class _Line extends StatelessWidget {
                     : i.kind == TxnKind.income
                         ? 'Money in'
                         : _names(store, i.people);
-    final why = i.skip ? i.why : (known || i.kind == TxnKind.transfer || i.byYou ? null : i.why);
+    final why = i.skip ? i.why : i.wrong != null ? 'Was saved as money ${i.row.debit ? 'in' : 'out'}' : (known || i.kind == TxnKind.transfer || i.byYou ? null : i.why);
     return Opacity(
       opacity: i.skip ? .45 : 1,
       child: Pressable(
@@ -1013,6 +1095,8 @@ class _AnswerSheetState extends State<_AnswerSheet> {
                 }),
         ),
       ]),
+      const SizedBox(height: 6),
+      _Turn(group, widget.import),
     ]);
   }
 }
@@ -1054,6 +1138,8 @@ class _MoneyInSheet extends StatelessWidget {
       Text(i.person == null ? 'Tap who sent it. It comes off what they owe you.' : 'It comes off what ${store.person(i.person!).name} owes you. Tap You if it\'s just money in.', style: body(13, color: K.muted, height: 1.4)),
       const SizedBox(height: 18),
       Pill(i.skip ? 'Put back' : 'Leave out', style: PillStyle.ghost, height: 52, expand: true, onTap: () => close(() => import.toggleSkip(i))),
+      const SizedBox(height: 6),
+      _Turn([i], import),
     ]);
   }
 }
@@ -1103,6 +1189,7 @@ class _Done extends StatelessWidget {
             delay: stagger(1, stepMs: 60),
             child: Column(children: [
               if (r.added > 0) fact(Icons.check_rounded, '${count(r.added, 'payment', 'payments')} added'),
+              if (r.fixed > 0) fact(Icons.build_circle_outlined, '${count(r.fixed, 'payment', 'payments')} put right: money in and out were swapped'),
               if (r.completed > 0) fact(Icons.link_rounded, '${count(r.completed, 'payment', 'payments')} you already had, now matched with your bank'),
               if (r.balanced) fact(Icons.account_balance_outlined, '${r.account.label} is at ${inr(store.accountBalance[r.account.id] ?? 0)}, going by your bank\'s own balance'),
               if (r.unsorted > 0) fact(Icons.edit_note_rounded, '${count(r.unsorted, 'payment waits', 'payments wait')} on Home for you to say who it was for', color: K.coral),

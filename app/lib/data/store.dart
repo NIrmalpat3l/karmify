@@ -21,7 +21,7 @@ import 'statement_import.dart';
 typedef Handoff = ({bool opened, bool filled, UpiStatus? status, Txn? txn});
 
 /// What an import did. [undo] puts everything back as it was.
-typedef Imported = ({int added, int completed, int unsorted, Account account, bool balanced, Future<void> Function() undo});
+typedef Imported = ({int added, int completed, int fixed, int unsorted, Account account, bool balanced, Future<void> Function() undo});
 
 /// App state. Everything is small enough to keep in memory; the database is
 /// the source of truth and is reloaded after every change.
@@ -624,15 +624,36 @@ class Store extends ChangeNotifier {
       if (p != null && p.vpa == null && i.text.vpa != null && !i.text.cut) await _db.upsertPerson(p.copyWith(vpa: i.text.vpa));
     }
 
-    final added = <int>[], keys = <String>[], before = <Map<String, Object?>>[], entriesBefore = <Map<String, Object?>>[];
-    final balanced = !s.card && s.rows.isNotEmpty && s.wrong == 0 && s.unread == 0 && s.rows.last.balance != null;
+    final added = <int>[], keys = <String>[], before = <Map<String, Object?>>[], entriesBefore = <Map<String, Object?>>[], keysBefore = <Map<String, Object?>>[], newAccounts = <int>[];
+    var fixed = 0;
+    final balanced = !s.card && s.rows.isNotEmpty && s.wrong == 0 && s.unread == 0 && s.unsure == 0 && !imp.anyTurned && s.rows.last.balance != null;
     String? anchorBefore, anchorKey;
     final id = await _db.all((tx) async {
-      final id = imp.account.id ?? await tx.insert('accounts', imp.account.toRow()..remove('id'));
+      final account = imp.account.id ?? await tx.insert('accounts', imp.account.toRow()..remove('id'));
+      final others = <String, int>{};
+      for (final digits in {for (final i in items) ?i.newHome}) {
+        newAccounts.add(others[digits] = await tx.insert('accounts', imp.newAccounts[digits]!.toRow()..remove('id')));
+      }
       for (final i in items) {
+        final id = others[i.newHome] ?? i.home ?? account;
         final old = i.match;
         final int txn;
-        if (old == null) {
+        if (i.wrong case final w?) {
+          txn = w.id!;
+          final row = (await tx.query('txns', where: 'id = ?', whereArgs: [txn])).firstOrNull;
+          if (row == null) continue;
+          before.add(row);
+          entriesBefore.addAll(await tx.query('entries', where: 'txn_id = ?', whereArgs: [txn]));
+          keysBefore.addAll(await tx.query('imported', where: 'txn_id = ?', whereArgs: [txn]));
+          final (t, splits) = _fromStatement(i, id, s.bank);
+          await tx.delete('entries', where: 'txn_id = ?', whereArgs: [txn]);
+          await tx.delete('imported', where: 'txn_id = ?', whereArgs: [txn]);
+          await tx.update('txns', t.toRow()..remove('id'), where: 'id = ?', whereArgs: [txn]);
+          for (final e in splits(txn)) {
+            await tx.insert('entries', e.toRow()..remove('id'));
+          }
+          fixed++;
+        } else if (old == null) {
           final (t, splits) = _fromStatement(i, id, s.bank);
           txn = await AppDb.insertIn(tx, t, splits);
           added.add(txn);
@@ -674,6 +695,7 @@ class Store extends ChangeNotifier {
         await tx.insert('imported', {'key': '$id|${i.key}', 'txn_id': txn});
       }
 
+      final id = account;
       // Next time its number is enough to recognise it.
       if (imp.account.id != null && (imp.account.last4 ?? '').isEmpty && s.last4 != null) {
         await tx.update('accounts', {'last4': s.last4}, where: 'id = ?', whereArgs: [id]);
@@ -712,6 +734,12 @@ class Store extends ChangeNotifier {
         for (final k in keys) {
           await tx.delete('imported', where: 'key = ?', whereArgs: [k]);
         }
+        for (final k in keysBefore) {
+          await tx.insert('imported', k, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        for (final a in newAccounts) {
+          await tx.delete('accounts', where: 'id = ?', whereArgs: [a]);
+        }
         final put = <Object?>{};
         for (final row in before) {
           if (!put.add(row['id'])) continue; // the first one is the oldest
@@ -740,7 +768,8 @@ class Store extends ChangeNotifier {
 
     return (
       added: added.length,
-      completed: before.length,
+      completed: before.length - fixed,
+      fixed: fixed,
       unsorted: imp.unsorted,
       account: account(id)!,
       balanced: balanced,

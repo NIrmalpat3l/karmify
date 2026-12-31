@@ -19,14 +19,23 @@ enum Place {
 /// One line of the statement and what will be saved for it.
 class ImportItem {
   ImportItem(this.row, this.text, this.key);
-  final StatementRow row;
+  StatementRow row;
   final Narration text;
 
   /// Tells this line apart from every other one in the account.
   final String key;
 
+  /// Where it was paid from, when that isn't the account the statement is for:
+  /// a UPI app's statement can cover several. The last digits if it's new.
+  int? home;
+  String? newHome;
+
   /// The payment in Karmify that this is. It gets completed, not added again.
   Txn? match;
+
+  /// Saved by an earlier import, but the wrong way round. It gets replaced.
+  Txn? wrong;
+  bool turned = false; // by you: the statement was read the other way
   bool imported = false; // by an earlier import
 
   TxnKind kind = TxnKind.payment;
@@ -44,7 +53,7 @@ class ImportItem {
   bool skip = false;
 
   String get payee => text.payee ?? text.vpa ?? (row.debit ? 'Payment' : 'Money in');
-  bool get isNew => match == null && !imported;
+  bool get isNew => match == null && wrong == null && !imported;
 
   Place get place => imported || (match != null && (!match!.isPayment || match!.tagged || !row.debit))
       ? Place.known
@@ -68,9 +77,13 @@ class StatementImport extends ChangeNotifier {
     required Map<String, Paise> balances,
     required Map<String, int> imported,
   })  : _balances = balances,
+        _txns = txns,
+        _imported = imported,
         guesser = Guesser(pastPayments(txns), [for (final p in people) (key: p.key, name: p.name, vpa: p.vpa)]) {
-    _read(txns, imported);
+    _read();
   }
+  final List<Txn> _txns;
+  final Map<String, int> _imported;
 
   final Statement statement;
 
@@ -79,6 +92,10 @@ class StatementImport extends ChangeNotifier {
   final List<Account> accounts;
   final Map<String, Paise> _balances;
   final Guesser guesser;
+
+  /// Accounts a UPI app's statement mentions that aren't in Karmify yet, by
+  /// their last 4 digits.
+  final newAccounts = <String, Account>{};
   late final List<ImportItem> items; // newest first
 
   static List<PastPayment> pastPayments(Iterable<Txn> txns) => [
@@ -93,71 +110,169 @@ class StatementImport extends ChangeNotifier {
 
   // ---------- working it out ----------
 
-  void _read(List<Txn> txns, Map<String, int> imported) {
+  void _read() {
     final seen = <String, int>{};
     final all = <ImportItem>[];
     for (final r in statement.rows) {
       final n = readNarration(r.narration, reference: r.reference, card: statement.card);
       final base = '${r.date.year}-${r.date.month}-${r.date.day}|${r.debit ? '-' : '+'}${r.amount}|'
-          '${r.balance != null ? 'b${r.balance}' : '${r.time?.inMinutes ?? ''}${r.narration.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '')}'}';
+          '${r.balance != null ? 'b${r.balance}' : '${r.time?.inMinutes ?? ''}${_plain(r.narration)}'}';
       final again = seen[base] = (seen[base] ?? 0) + 1;
-      all.add(ImportItem(r, n, again == 1 ? base : '$base|$again'));
+      final i = ImportItem(r, n, again == 1 ? base : '$base|$again');
+      if (statement.app) _findHome(i);
+      all.add(i);
     }
-    final taken = <int>{...imported.values};
+    items = all.reversed.toList();
+    _match(first: true);
     for (final i in all) {
-      if (account.id != null && imported.containsKey('${account.id}|${i.key}')) i.imported = true;
+      if (i.place != Place.known) _sort(i);
     }
+  }
+
+  static String _plain(String? t) => (t ?? '').toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+  void _findHome(ImportItem i) {
+    final digits = i.text.account;
+    if (digits == null) return;
+    final ends = [for (final a in accounts) if (!a.archived && (a.last4 ?? '').isNotEmpty && a.last4!.endsWith(digits)) a];
+    if (ends.length == 1) {
+      if (ends.single.id != account.id) i.home = ends.single.id;
+    } else if (ends.isEmpty && digits.length == 4 && digits != statement.last4 && digits != account.last4) {
+      i.newHome = digits;
+      final card = RegExp('credit card', caseSensitive: false).hasMatch(i.row.narration);
+      newAccounts.putIfAbsent(
+          digits, () => Account(name: bankNamed(i.row.narration) ?? (card ? 'Credit card' : 'Bank'), kind: card ? AccountKind.card : AccountKind.bank, last4: digits, color: accounts.length + 1 + newAccounts.length));
+    }
+  }
+
+  int? _homeOf(ImportItem i) => i.newHome != null ? null : i.home ?? account.id;
+
+  /// Finds each line's payment among the ones already in Karmify.
+  void _match({bool first = false}) {
+    final all = items.reversed.toList(); // oldest first
+    final byId = {for (final t in _txns) t.id: t};
+    final here = <String>{};
+    for (final i in all) {
+      i
+        ..match = null
+        ..wrong = null
+        ..imported = false;
+      if (_homeOf(i) == null) continue;
+      final key = '${_homeOf(i)}|${i.key}';
+      here.add(key);
+      if (!_imported.containsKey(key)) continue;
+      final t = byId[_imported[key]];
+      if (t == null || t.isTransfer || t.isDebit == i.row.debit) {
+        i.imported = true;
+      } else if (first) {
+        // You turned it around when you saved it.
+        i
+          ..row = i.row.turned()
+          ..turned = true
+          ..imported = true;
+      } else if (canTurn(i)) {
+        i.wrong = t;
+      } else {
+        i.imported = true;
+      }
+    }
+    final taken = {for (final e in _imported.entries) if (here.contains(e.key)) e.value};
+    // Saved from another statement, or from this one when it was read another
+    // way. They need more than the amount to be the same payment.
+    final before = {..._imported.values}..removeAll(taken);
     // Certain matches first, so a guess can't take a payment that belongs to
     // another line.
-    for (final exact in [true, false]) {
+    for (final find in [_sameReference, _looksLike]) {
       for (final i in all) {
-        if (i.imported || i.match != null) continue;
-        final t = exact ? _sameReference(i, txns, taken) : _looksLike(i, txns, taken);
+        if (i.imported || i.match != null || i.wrong != null) continue;
+        final t = find(i, taken, before);
         if (t == null) continue;
         i.match = t;
         taken.add(t.id!);
       }
     }
     for (final i in all) {
-      if (i.place != Place.known) _sort(i);
+      if (i.imported || i.match != null || i.wrong != null || !i.row.sure) continue;
+      final t = _wrongWayRound(i, taken, before);
+      if (t == null) continue;
+      i.wrong = t;
+      taken.add(t.id!);
     }
-    items = all.reversed.toList();
   }
 
-  bool _here(int? id) => id == null || id == account.id;
+  /// Whether a line that's already here can still be turned around: only if an
+  /// import made it.
+  bool canTurn(ImportItem i) {
+    final id = _imported['${_homeOf(i)}|${i.key}'];
+    if (id == null) return i.match == null;
+    final t = _txns.where((t) => t.id == id).firstOrNull;
+    return t != null && t.source == 'statement' && !t.isTransfer;
+  }
 
   static final _upiNumber = RegExp(r'^\d{12}$');
 
-  Txn? _sameReference(ImportItem i, List<Txn> txns, Set<int> taken) {
-    final ref = i.text.reference;
+  static bool _otherNumber(Txn t, ImportItem i) {
+    final a = t.reference, b = i.text.reference;
+    return a != null && b != null && a != b && _upiNumber.hasMatch(a) && _upiNumber.hasMatch(b);
+  }
+
+  /// Whether it's the same line, going by its text.
+  static bool _sameLine(Txn t, ImportItem i) {
+    if (_otherNumber(t, i)) return false;
+    if (t.reference != null && t.reference == i.text.reference) return true;
+    final a = _plain(t.narration), b = _plain(i.row.narration);
+    if (a.length > 5 && b.length > 5 && (a.contains(b) || b.contains(a))) return true;
+    return samePayee(t.counterparty, t.vpa, i.text.payee, i.text.vpa) > .5;
+  }
+
+  static bool _sameDay(Txn t, ImportItem i) => t.at.year == i.row.date.year && t.at.month == i.row.date.month && t.at.day == i.row.date.day;
+
+  Txn? _wrongWayRound(ImportItem i, Set<int> taken, Set<int> before) => [
+        for (final t in _txns)
+          if (before.contains(t.id) &&
+              !taken.contains(t.id) &&
+              t.source == 'statement' &&
+              !t.isTransfer &&
+              t.isDebit != i.row.debit &&
+              t.amount == i.row.amount &&
+              t.accountId == _homeOf(i) &&
+              _sameDay(t, i) &&
+              _sameLine(t, i))
+            t,
+      ].firstOrNull;
+
+  Txn? _sameReference(ImportItem i, Set<int> taken, Set<int> before) {
+    final ref = i.text.reference, home = _homeOf(i);
     if (ref == null || !_upiNumber.hasMatch(ref)) return null;
-    for (final t in txns) {
+    for (final t in _txns) {
       if (t.reference != ref || t.amount != i.row.amount) continue;
       if (t.isTransfer) {
-        if (_here(i.row.debit ? t.accountId : t.toAccountId)) return t;
+        final side = i.row.debit ? t.accountId : t.toAccountId;
+        if (side == null || side == home) return t;
       } else if (t.isDebit == i.row.debit) {
         if (!taken.contains(t.id)) return t;
-      } else if (account.id != t.accountId && t.accountId != null && parseNote(t.note ?? '', t.amount).owedToMe == 0) {
+      } else if (home != t.accountId && t.accountId != null && parseNote(t.note ?? '', t.amount).owedToMe == 0) {
         return t; // the other end, in another account of yours
       }
     }
     return null;
   }
 
-  Txn? _looksLike(ImportItem i, List<Txn> txns, Set<int> taken) {
-    final r = i.row, ref = i.text.reference;
+  Txn? _looksLike(ImportItem i, Set<int> taken, Set<int> before) {
+    final r = i.row, home = _homeOf(i);
     final slow = i.text.channel != Channel.upi; // cards and cheques take days to show up
     Txn? best;
     var least = 1 << 30;
-    for (final t in txns) {
+    for (final t in _txns) {
       if (t.amount != r.amount || (taken.contains(t.id) && !t.isTransfer)) continue;
-      final fits = t.isTransfer ? (r.debit ? t.accountId == account.id : t.toAccountId == account.id) && account.id != null : t.isDebit == r.debit && _here(t.accountId);
+      final fits = t.isTransfer ? home != null && (r.debit ? t.accountId : t.toAccountId) == home : t.isDebit == r.debit && (t.accountId == null || t.accountId == home);
       if (!fits) continue;
       // Two different UPI numbers are two payments.
-      if (t.reference != null && ref != null && _upiNumber.hasMatch(t.reference!) && _upiNumber.hasMatch(ref) && !t.isTransfer) continue;
+      if (!t.isTransfer && _otherNumber(t, i)) continue;
+      if (!t.isTransfer && before.contains(t.id) && !(_sameDay(t, i) && _sameLine(t, i))) continue;
       final days = r.date.difference(DateTime(t.at.year, t.at.month, t.at.day)).inHours / 24;
       if (days < -1.2 || days > (slow ? 4.2 : 1.2)) continue;
-      if (t.isTransfer && taken.contains(t.id) && t.source != 'statement') continue;
+      if (t.isTransfer && (taken.contains(t.id) || before.contains(t.id)) && t.source != 'statement') continue;
       final same = samePayee(t.counterparty, t.vpa, i.text.payee, i.text.vpa) > .5;
       final off = (days.abs() * 10).round() - (same ? 5 : 0);
       if (off < least) (best, least) = (t, off);
@@ -187,6 +302,16 @@ class StatementImport extends ChangeNotifier {
       if (category != null) i.category = category;
     }
 
+    if (n.own) {
+      final to = accounts.where((a) => !a.archived && a.id != _homeOf(i) && (a.last4 ?? '').isNotEmpty && RegExp('\\b${a.last4}\\b').hasMatch(n.payee ?? '')).firstOrNull;
+      if (to != null && i.match == null) {
+        i.kind = TxnKind.transfer;
+        i.other = to.id;
+        return done('Moved to ${to.name}');
+      }
+      i.about = 'Moved to another account';
+      return;
+    }
     if (i.match == null) {
       final cash = _only(AccountKind.cash), card = _only(AccountKind.card);
       switch (n.channel) {
@@ -279,7 +404,8 @@ class StatementImport extends ChangeNotifier {
 
   int get suggested => questions.where((q) => q.first.guess != null).length;
   List<ImportItem> get toSave => [for (final i in items) if (!i.skip && !i.imported) i];
-  int get newCount => [for (final i in toSave) if (i.match == null) i].length;
+  int get newCount => [for (final i in toSave) if (i.isNew) i].length;
+  int get fixes => [for (final i in toSave) if (i.wrong != null) i].length;
   int get completes => [for (final i in toSave) if (i.match != null) i].length;
   int get unsorted => [for (final i in at(Place.ask)) if (!i.skip) i].length;
 
@@ -341,6 +467,39 @@ class StatementImport extends ChangeNotifier {
       answer(g, const []);
     }
   }
+
+  /// It was money in instead of money out, or the other way round.
+  void turn(Iterable<ImportItem> which) {
+    final all = which.toList();
+    for (final i in all) {
+      if (i._learned case final old?) guesser.forget(old);
+      i
+        ..row = i.row.turned()
+        ..turned = !i.turned
+        ..kind = TxnKind.payment
+        ..person = null
+        ..other = null
+        ..people = const []
+        ..about = ''
+        ..category = SpendCategory.other
+        ..guess = null
+        ..why = null
+        ..sorted = false
+        ..byYou = false
+        .._learned = null
+        ..skip = false;
+    }
+    final was = {for (final i in items) i: (i.match, i.wrong, i.imported)};
+    _match();
+    for (final i in items) {
+      if (i.place != Place.known && (all.contains(i) || was[i] != (i.match, i.wrong, i.imported)) && !i.byYou) _sort(i);
+    }
+    notifyListeners();
+  }
+
+  /// Swaps money in and money out on the whole statement.
+  void turnAll() => turn([for (final i in items) if (canTurn(i)) i]);
+  bool get anyTurned => items.any((i) => i.turned);
 
   void toggleSkip(ImportItem i) {
     i.skip = !i.skip;

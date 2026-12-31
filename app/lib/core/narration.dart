@@ -3,13 +3,15 @@ enum Channel { upi, card, transfer, cash, charge, interest, cardBill, other }
 
 /// A bank's text for one payment, taken apart.
 class Narration {
-  const Narration(this.channel, {this.payee, this.vpa, this.cut = false, this.reference, this.note});
+  const Narration(this.channel, {this.payee, this.vpa, this.cut = false, this.reference, this.note, this.account, this.own = false});
   final Channel channel;
   final String? payee;
   final String? vpa;
   final bool cut; // the name and UPI ID may be shortened, as SBI does
   final String? reference; // the 12-digit UPI or IMPS number
   final String? note; // what you typed, if it's more than the app's default
+  final String? account; // the last digits of your account, in a UPI app's list
+  final bool own; // to another account of yours
 }
 
 final _rrn = RegExp(r'^\d{12}$');
@@ -42,6 +44,7 @@ String tidyName(String s) {
 const _short = {'SBI', 'ICICI', 'IRCTC', 'LIC', 'IDFC', 'OYO', 'IIT', 'ATM', 'UPI'};
 
 Narration readNarration(String text, {String? reference, bool card = false}) {
+  if (appStart.hasMatch(text)) return _fromApp(text);
   // HDFC repeats the value date and reference inside the text.
   final value = RegExp(r'\s*Value\s*D(?:t|ate)\s*:?\s*\d{2}/\d{2}/\d{2,4}(?:\s*Ref\s*(\S+))?', caseSensitive: false);
   reference ??= value.firstMatch(text)?[1];
@@ -88,6 +91,43 @@ Narration readNarration(String text, {String? reference, bool card = false}) {
       .replaceFirst(RegExp(r'^[\dXx*]{6,}[\s\-/]*'), '')
       .replaceFirst(RegExp(r'^\d{1,2}:\d{2}(:\d{2})?\s*'), '');
   return Narration(card || shop != t ? Channel.card : Channel.other, payee: tidyName(_cut(shop.isEmpty ? t : shop)), reference: ref);
+}
+
+/// How UPI apps start the text of a payment.
+final appStart = RegExp(r'^(paid to|received from|money (?:sent to|received from)|sent to|self transfer to|transfer(?:red)? to|added to|cashback from|refund from)\b', caseSensitive: false);
+
+/// Google Pay, PhonePe and Paytm label what they print: "Paid to Sharma Dhaba
+/// UPI Transaction ID: 633512340001 Paid by HDFC Bank 4321".
+Narration _fromApp(String t) {
+  final head = appStart.firstMatch(t)!;
+  final rest = t.substring(head.end);
+  final label = RegExp(
+      r'\||\b(?:UPI (?:transaction|txn|ref(?:erence)?)\.?(?: ?(?:id|no|number)\.?)?|(?:transaction|txn|order|ref(?:erence)?) ?(?:id|no|number)\.?|UTR(?: ?no\.?)?|UPI ID)\s*:?(?=\s|$)|\b(?:tag|note|message|remarks?)s? ?:|\b(?:paid by|paid to|debited from|credited to|received in|sent from)\b',
+      caseSensitive: false);
+  final marks = label.allMatches(rest).toList();
+  String? of(RegExp name) {
+    for (final (i, m) in marks.indexed) {
+      if (!name.hasMatch(m[0]!)) continue;
+      final v = rest.substring(m.end, i + 1 < marks.length ? marks[i + 1].start : rest.length).trim();
+      if (v.isNotEmpty) return v;
+    }
+    return null;
+  }
+
+  final name = rest.substring(0, marks.isEmpty ? rest.length : marks.first.start).trim();
+  final number = RegExp(r'(?<!\d)\d{12}(?!\d)');
+  final byLabel = of(RegExp(r'^(?:UTR|UPI (?:t|r))', caseSensitive: false));
+  final vpa = RegExp(r'[\w.\-]{2,}@[A-Za-z][\w.]+').firstMatch(of(RegExp(r'^UPI ID', caseSensitive: false)) ?? '')?[0];
+  final from = of(RegExp(r'^(?:paid|debited|credited|received|sent)', caseSensitive: false)) ?? [for (final p in rest.split('|').skip(1)) if (RegExp(r'\d{2,4}\s*$').hasMatch(p) && !p.contains(':')) p].lastOrNull;
+  return Narration(
+    Channel.upi,
+    payee: name.isEmpty ? null : tidyName(_cut(name)),
+    vpa: vpa?.toLowerCase(),
+    reference: number.firstMatch(byLabel ?? '')?[0] ?? number.firstMatch(rest)?[0],
+    note: cleanNote(of(RegExp(r'^(?:note|message|remark)', caseSensitive: false))),
+    account: RegExp(r'(\d{2,4})\s*$').firstMatch(from ?? '')?[1],
+    own: head[1]!.toLowerCase().startsWith('self'),
+  );
 }
 
 String _cut(String s) => s.length > 60 ? s.substring(0, 60).trim() : s;
