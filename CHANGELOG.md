@@ -10,6 +10,9 @@
 - **It fills in who each payment was for**, from the names in your UPI note and
   from how you sorted the same shop before. One tap answers every payment to a
   shop, and your answers count for the next statement.
+- **New friends come from your notes.** For "pizza me priya karan" it offers to
+  add Priya and Karan with one tap. If a name isn't clear, it asks instead of
+  splitting without them.
 - **AI suggestions** on phones that have Gemini Nano. The model runs on the
   phone, its guesses are marked, and it can only name people you know.
 - **Nothing twice.** Payments you already have are matched and confirmed instead

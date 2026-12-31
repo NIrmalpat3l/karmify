@@ -186,6 +186,29 @@ void main() {
     expect(store.txns.single.note, 'Paid back Rahul Kumar');
   });
 
+  test('people from your notes are offered, added with one tap, and undone', () async {
+    final s = hdfc([(1, -450, upi('SHARMA DHABA', 1, 'DINNER RAHUL AMIT')), (4, -320, upi('SHARMA DHABA', 2, 'LUNCH ME RAHUL')), (6, -960, upi('PIZZA POINT', 3, 'PIZZA ME PRIYA KARAN'))]);
+    final imp = await store.review(s, fresh);
+    List<ImportItem> about(String note) => imp.questions.firstWhere((q) => q.first.text.note == note);
+    expect(imp.questions, hasLength(3), reason: 'nothing is filled in for people it has never seen');
+
+    final lunch = about('LUNCH ME RAHUL');
+    expect((lunch.first.guess!.people.join(' '), lunch.first.guess!.fresh.join(' '), lunch.first.about), ('me rahul', 'rahul', 'lunch'));
+    imp.answer(lunch, lunch.first.guess!.people);
+
+    // Rahul is known now, Amit isn't: still three people, still a question.
+    final dinner = about('DINNER RAHUL AMIT');
+    expect(dinner.first.guess!.people, ['me', 'rahul', 'amit']);
+    imp.acceptSuggestions();
+    expect(imp.questions, isEmpty);
+
+    final r = await store.saveImport(imp);
+    expect({for (final e in store.balances.entries) e.key: e.value}, {'rahul': 16000 + 15000, 'amit': 15000, 'priya': 32000, 'karan': 32000});
+    expect(store.people['priya']!.name, 'Priya');
+    await r.undo();
+    expect((store.txns.length, store.people.length), (0, 0));
+  });
+
   test('changing an answer changes what it learned', () async {
     final imp = await store.review(hdfc([(1, -100, upi('CAFE', 1)), (2, -100, upi('CAFE', 2))]), fresh);
     imp.split(imp.questions.single);

@@ -530,6 +530,9 @@ String _names(Store store, List<String> people) => people.every((k) => k == meKe
     ? 'Just me'
     : [if (people.contains(meKey)) 'You', for (final k in people) if (k != meKey) store.person(k).name.split(' ').first].join(', ');
 
+/// "Priya, Karan and Dev"
+String _and(List<String> names) => names.length < 2 ? names.join() : '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
+
 /// Asks for a name and adds them to your people. Returns their key.
 Future<String?> _addPerson(BuildContext context, StatementImport imp) async {
   final store = StoreScope.read(context);
@@ -773,7 +776,14 @@ class _Question extends StatelessWidget {
         ]),
         if (g != null) ...[
           const SizedBox(height: 8),
-          Text(g.from == GuessFrom.model ? 'AI guess, so check it' : g.why, style: body(12, color: K.faint)),
+          Text(
+            g.from == GuessFrom.model
+                ? 'AI guess, so check it'
+                : g.fresh.isNotEmpty
+                    ? 'Adds ${_and([for (final k in g.fresh) store.person(k).name])} to your people'
+                    : g.why,
+            style: body(12, color: K.faint),
+          ),
         ],
       ]),
     );
@@ -929,6 +939,8 @@ class _AnswerSheetState extends State<_AnswerSheet> {
     if (key == null || !mounted) return;
     setState(() {
       if (!_with.contains(key)) _with.add(key);
+      // Their name isn't what it was for: "lunch rahul" becomes "lunch".
+      if (_about.text == _i.about) _about.text = widget.import.guesser.namesIn(_i.text.note).about;
     });
   }
 

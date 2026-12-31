@@ -138,6 +138,23 @@ void main() {
     await settle(t);
   });
 
+  testWidgets('new names in a note are added with one tap', (t) async {
+    await show(t);
+    final list = find.byType(Scrollable).first;
+    await t.scrollUntilVisible(find.text('Adds Priya and Karan to your people'), 200, scrollable: list);
+    await Scrollable.ensureVisible(t.element(find.text('Pizza Point')), alignment: .2);
+    await settle(t);
+    await t.tap(find.text('You, Priya, Karan'));
+    await settle(t);
+    expect(find.text('Adds Priya and Karan to your people'), findsNothing);
+    await t.scrollUntilVisible(find.textContaining('You, Priya, Karan · pizza'), 200, scrollable: list);
+    await t.tap(find.textContaining('Save 15'));
+    await settle(t);
+    expect(store.balances['priya'], 32000);
+    expect(store.people['karan']!.name, 'Karan');
+    await t.pump(const Duration(seconds: 5));
+  });
+
   testWidgets('the AI model fills the gaps, but can\'t invent people', (t) async {
     model = 'ready';
     await show(t);

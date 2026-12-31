@@ -24,8 +24,9 @@ enum GuessFrom {
 
 /// Who a payment was for and what it was, as far as Karmify can tell.
 class Guess {
-  const Guess({required this.people, this.about = '', required this.category, required this.sure, required this.why, required this.from});
+  const Guess({required this.people, this.fresh = const [], this.about = '', required this.category, required this.sure, required this.why, required this.from});
   final List<String> people; // empty: just you
+  final List<String> fresh; // those of [people] who aren't in Karmify yet
   final String about;
   final SpendCategory category;
   final double sure; // 0 to 1
@@ -47,7 +48,13 @@ class Guesser {
   final List<PastPayment> _past;
   final List<Known> people;
 
-  void learn(PastPayment p) => _past.add(p);
+  void learn(PastPayment p) {
+    _past.add(p);
+    for (final k in p.people) {
+      if (k != meKey && !people.any((known) => known.key == k)) people.add((key: k, name: displayName(k), vpa: null));
+    }
+  }
+
   void forget(PastPayment p) => _past.remove(p);
 
   Guess? guess({required DateTime at, required Paise amount, String? payee, String? vpa, String? note}) {
@@ -57,10 +64,12 @@ class Guesser {
     final category = categoryFromText(about) ?? past?.category ?? guessCategory(payee: payee, vpa: vpa);
     if (named.people.isNotEmpty) {
       final who = [if (!named.people.contains(meKey)) meKey, ...named.people];
-      return Guess(people: who, about: about, category: category, sure: .95, why: 'You wrote “${note!.trim()}”', from: GuessFrom.note);
+      // A split with someone missing is wrong for everyone, so any doubt about
+      // the names means asking.
+      return Guess(people: who, fresh: named.fresh, about: about, category: category, sure: named.clear ? .95 : .6, why: 'You wrote “${note!.trim()}”', from: GuessFrom.note);
     }
     if (past == null) return null;
-    return Guess(people: past.people, about: about, category: category, sure: past.sure, why: past.why, from: GuessFrom.past);
+    return Guess(people: past.people, about: about, category: category, sure: named.clear ? past.sure : min(past.sure, .6), why: past.why, from: GuessFrom.past);
   }
 
   // ---------- names in the note ----------
@@ -68,39 +77,87 @@ class Guesser {
   /// The people named in what you typed in the UPI app, and the rest of it:
   /// "DINNER RAHUL AMIT" is dinner, with Rahul and Amit. Notes get cut off, so
   /// the start of a name is enough if it can only be one person.
-  ({List<String> people, String about}) namesIn(String? note) {
-    if (note == null) return (people: const [], about: '');
-    final who = <String>[], rest = <String>[];
-    var afterMark = false;
+  ///
+  /// [fresh] are names Karmify doesn't know yet: words that come after "me",
+  /// after ### or after someone it does know. It isn't [clear] who was there if
+  /// there are any, or if another word could be a name too.
+  ({List<String> people, List<String> fresh, bool clear, String about}) namesIn(String? note) {
+    if (note == null) return (people: const [], fresh: const [], clear: true, about: '');
+    final who = <String>[], fresh = <String>[], rest = <String>[];
+    var marked = false, afterMe = false, listing = false, clear = true, amounts = false;
+
+    void add(String key) {
+      // "dinner with rahul" is dinner.
+      while (rest.isNotEmpty && _joining.contains(rest.last.toLowerCase())) {
+        rest.removeLast();
+      }
+      if (!who.contains(key)) who.add(key);
+      listing = true;
+    }
+
     for (final part in note.replaceAll('###', ' ### ').split(RegExp(r'[\s,+&/]+'))) {
       if (part == '###') {
-        afterMark = true;
+        marked = listing = true;
         continue;
       }
       final t = part.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
       if (t.isEmpty) continue;
-      final key = _person(t, afterMark);
-      if (key == null) {
+      if (_joining.contains(t)) {
+        if (!_and.contains(t)) listing = false; // "at barbeque" is a place
         rest.add(part);
-      } else if (!who.contains(key)) {
-        who.add(key);
+        continue;
+      }
+      final key = _person(t, marked ? 1 : (afterMe ? 2 : 3), sure: marked || afterMe);
+      if (key != null) {
+        // "DINNER AMIT RAHUL": Amit may be someone new.
+        if (who.isEmpty && !marked && key != meKey && rest.isNotEmpty && _maybeName(rest.last)) clear = false;
+        add(key);
+        if (key == meKey) afterMe = true;
+      } else if (!listing || _word(t)) {
+        rest.add(part);
+      } else if (RegExp(r'^[a-z]{3,}$').hasMatch(t)) {
+        add(t);
+        fresh.add(t);
+      } else {
+        clear = false; // the start of a name
+        if (RegExp(r'^[a-z]*\d{2,}$').hasMatch(t)) amounts = true; // "rahul:200"
       }
     }
-    // "me" on its own isn't a name: "me" could be part of a sentence.
-    if (who.length == 1 && who.single == meKey) return (people: const [], about: rest.join(' ').toLowerCase());
+    // "lunch rahul me"
+    if (who.length == 1 && who.single == meKey && !marked && note.trim().toLowerCase().endsWith(meKey)) {
+      while (rest.length > 1 && _maybeName(rest.last)) {
+        final t = rest.removeLast().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+        who.insert(1, t);
+        fresh.insert(0, t);
+      }
+    }
     while (rest.isNotEmpty && _joining.contains(rest.last.toLowerCase())) {
       rest.removeLast();
     }
-    return (people: who, about: rest.join(' ').toLowerCase());
+    while (rest.isNotEmpty && _joining.contains(rest.first.toLowerCase())) {
+      rest.removeAt(0);
+    }
+    final about = rest.join(' ').toLowerCase();
+    // "me" on its own isn't a name: "me" could be part of a sentence.
+    // With amounts it isn't an equal split, so there's nothing to suggest.
+    if (amounts || (who.length == 1 && who.single == meKey)) return (people: const [], fresh: const [], clear: clear, about: about);
+    return (people: who, fresh: fresh, clear: clear && fresh.isEmpty, about: about);
   }
 
-  static const _joining = {'with', 'for', 'and', 'n', 'w', 'to', 'from', '-', 'of', 'at'};
+  static const _and = {'with', 'and', 'n', 'w', '-'};
+  static const _joining = {..._and, 'for', 'to', 'from', 'of', 'at', 'by', 'in', 'on'};
 
-  String? _person(String t, bool sure) {
+  /// Whether a word that isn't in a list of names could still be one.
+  bool _maybeName(String word) {
+    final t = word.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    return RegExp(r'^[a-z]{3,}$').hasMatch(t) && !_joining.contains(t) && !_word(t) && !_past.any((p) => p.about.toLowerCase().split(' ').contains(t));
+  }
+
+  String? _person(String t, int letters, {required bool sure}) {
     if (t == 'me' || t == 'myself') return meKey;
     final exact = [for (final p in people) if (p.key == t || _names(p).contains(t)) p.key];
     if (exact.length == 1) return exact.single;
-    if (exact.isNotEmpty || t.length < (sure ? 1 : 3) || (!sure && _word(t))) return null;
+    if (exact.isNotEmpty || t.length < letters || (!sure && _word(t))) return null;
     final starts = [for (final p in people) if (p.key.startsWith(t) || _names(p).any((n) => n.startsWith(t))) p.key];
     return starts.length == 1 ? starts.single : null;
   }
@@ -113,6 +170,7 @@ class Guesser {
     'dinner', 'lunch', 'breakfast', 'snacks', 'chai', 'coffee', 'share', 'split', 'money', 'movie', 'auto', 'rent', 'room', 'recharge', 'grocery',
     'market', 'birthday', 'party', 'cash', 'return', 'thanks', 'medicine', 'ticket', 'train', 'petrol', 'water', 'milk', 'daily', 'mess', 'food',
     'night', 'morning', 'bill', 'online', 'order', 'gift', 'fees', 'print', 'cold', 'drink', 'juice', 'maggi', 'pizza', 'sharing', 'pani', 'paani',
+    'evening', 'today', 'hostel', 'canteen', 'half', 'full', 'paid', 'sent', 'payment', 'using', 'total', 'station', 'both', 'all', 'everyone', 'friends',
   ];
 
   // ---------- a friend as the payee ----------

@@ -222,7 +222,8 @@ class StatementImport extends ChangeNotifier {
     var g = guesser.guess(at: i.row.at, amount: i.row.amount, payee: n.payee, vpa: n.vpa, note: n.note);
     friend ??= n.channel == Channel.upi || n.channel == Channel.transfer ? guesser.personNamed(n.payee, n.vpa)?.key : null;
     // "dinner rahul" sent to Rahul is money for him, not a split with him.
-    if (g != null && g.from == GuessFrom.note && g.people.contains(friend)) g = null;
+    final to = (n.payee ?? '').toLowerCase().split(' ').first;
+    if (g != null && g.from == GuessFrom.note && (g.people.contains(friend) || g.fresh.contains(to))) g = null;
     if (g == null && friend != null) {
       g = Guess(people: [friend], about: guesser.namesIn(n.note).about, category: i.category, sure: .5, why: 'You sent it to them', from: GuessFrom.payee);
     }

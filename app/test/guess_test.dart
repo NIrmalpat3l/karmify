@@ -21,6 +21,46 @@ void main() {
     expect(g.namesIn(null).people, isEmpty);
   });
 
+  test('names it has not seen before are offered, never left out', () {
+    String read(Guesser g, String note) {
+      final x = g.namesIn(note);
+      return '${x.people.join(' ')} | ${x.fresh.join(' ')} | ${x.about} | ${x.clear ? 'clear' : 'ask'}';
+    }
+
+    final none = Guesser(const [], []), some = Guesser(const [], [people.first]);
+    for (final (g, note, expected) in [
+      (none, 'LUNCH ME RAHUL', 'me rahul | rahul | lunch | ask'),
+      (none, 'PIZZA ME PRIYA KARAN', 'me priya karan | priya karan | pizza | ask'),
+      (none, 'dinner ### me rahul, amit', 'me rahul amit | rahul amit | dinner | ask'),
+      (none, 'lunch rahul and me', 'me rahul | rahul | lunch | ask'),
+      (none, 'GROCERIES HOSTEL', ' |  | groceries hostel | clear'),
+      (none, 'DINNER RAHUL AMIT', ' |  | dinner rahul amit | clear'),
+      (none, 'recharge for me', ' |  | recharge | clear'),
+      (some, 'DINNER RAHUL', 'rahul |  | dinner | clear'),
+      (some, 'DINNER RAHUL AMIT', 'rahul amit | amit | dinner | ask'),
+      (some, 'dinner rahul and amit', 'rahul amit | amit | dinner | ask'),
+      (some, 'DINNER AMIT RAHUL', 'rahul |  | dinner amit | ask'),
+      (some, 'DINNER ME RAHUL AM', 'me rahul |  | dinner | ask'), // cut off
+      (some, 'dinner me rahul:200', ' |  | dinner | ask'),
+      (some, 'dinner rahul 200', ' |  | dinner | ask'),
+      (some, 'dinner with rahul at barbeque', 'rahul |  | dinner at barbeque | clear'),
+      (some, 'me rahul for auto', 'me rahul |  | auto | clear'),
+      (some, 'RAHUL BIRTHDAY GIFT', 'rahul |  | birthday gift | clear'),
+      (some, 'dinner ### me n rahul', 'me rahul |  | dinner | clear'),
+    ]) {
+      expect(read(g, note), expected, reason: note);
+    }
+    final x = some.guess(at: at, amount: 45000, payee: 'Sharma Dhaba', note: 'DINNER RAHUL AMIT')!;
+    expect((x.people.join(' '), x.fresh.join(), x.fills), ('me rahul amit', 'amit', false), reason: 'a three-way split must not become two-way');
+  });
+
+  test('a new name counts as known after one answer', () {
+    final g = Guesser(const [], []);
+    g.learn(past('Pizza Point', ['me', 'priya', 'karan']));
+    final x = g.guess(at: at, amount: 50000, payee: 'Cafe', note: 'coffee me priya')!;
+    expect((x.people.join(' '), x.fresh.isEmpty, x.fills), ('me priya', true, true));
+  });
+
   test('a name you typed is filled in, and you are in it too', () {
     final x = Guesser(const [], people).guess(at: at, amount: 45000, payee: 'Sharma Dhaba', note: 'DINNER RAHUL AMIT')!;
     expect((x.people.join(' '), x.about, x.category, x.fills), ('me rahul amit', 'dinner', SpendCategory.food, true));
