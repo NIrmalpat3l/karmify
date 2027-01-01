@@ -409,7 +409,7 @@ class _ImportScreenState extends State<ImportScreen> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 48),
                 child: Row(children: [
-                  Flexible(child: Text(imp.account.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: display(34, weight: FontWeight.w800))),
+                  Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text(imp.account.label, style: display(34, weight: FontWeight.w800)))),
                   const SizedBox(width: 4),
                   Icon(Icons.expand_more_rounded, color: K.muted),
                 ]),
