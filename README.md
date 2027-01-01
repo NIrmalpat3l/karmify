@@ -11,7 +11,7 @@ always know what's left in each.
 
 ## Download
 
-**[⬇ Download Karmify for Android (APK, 45 MB)](https://github.com/NIrmalpat3l/karmify/raw/main/releases/karmify.apk)**
+**[⬇ Download Karmify for Android (APK, 43 MB)](https://github.com/NIrmalpat3l/karmify/raw/main/releases/karmify.apk)**
 
 Works on almost every Android phone from the last several years (64-bit, Android 8.0+).
 Older 32-bit phone? Use [karmify-armv7.apk](https://github.com/NIrmalpat3l/karmify/raw/main/releases/karmify-armv7.apk) instead.
