@@ -11,7 +11,7 @@ import android.widget.Toast
 import java.io.File
 
 /**
- * Karmify's entry in the Share menu. Takes the receipt another app shares,
+ * Karmify's entry in the Share menu. Takes the receipt or statement another app shares,
  * copies it into Karmify's private cache and opens the app.
  *
  * It's separate from MainActivity because Android starts a share target inside
@@ -27,11 +27,12 @@ class ShareActivity : Activity() {
         val image = streamOf(intent)
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         Thread {
-            val saved = try { ShareInbox.put(this, image, text) } catch (e: Exception) { false }
+            val saved = try {
+                if (intent.type == "application/pdf" && image != null) ShareInbox.putStatement(this, image) else ShareInbox.put(this, image, text)
+            } catch (e: Exception) { false }
             runOnUiThread {
                 if (saved) {
-                    startActivity(Intent(this, MainActivity::class.java).addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                    startActivity(openKarmify(this))
                 } else {
                     Toast.makeText(this, "Karmify couldn't open that", Toast.LENGTH_SHORT).show()
                 }
@@ -52,6 +53,16 @@ class ShareActivity : Activity() {
 /** One shared receipt waiting to be read. It is deleted as soon as it's taken. */
 object ShareInbox {
     private const val MAX_BYTES = 25L * 1024 * 1024
+    /** A shared statement. Kept in memory only: if Karmify closes, share it again. */
+    @Volatile private var statement: Map<String, String>? = null
+
+    fun putStatement(c: Context, uri: Uri): Boolean {
+        statement = StatementFile.copy(c, uri)
+        return statement != null
+    }
+
+    fun takeStatement(): Map<String, String>? = statement.also { statement = null }
+
     private fun dir(c: Context) = File(c.cacheDir, "shared").apply { mkdirs() }
     private fun image(c: Context) = File(dir(c), "receipt.img")
     private fun text(c: Context) = File(dir(c), "receipt.txt")

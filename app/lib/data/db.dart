@@ -11,9 +11,10 @@ class AppDb {
 
   static Future<AppDb> open() async {
     final path = p.join(await getDatabasesPath(), 'karmify.db');
-    final db = await openDatabase(path, version: 3, onUpgrade: (db, from, _) async {
+    final db = await openDatabase(path, version: 4, onUpgrade: (db, from, _) async {
       if (from < 2) await _addAccounts(db);
       if (from < 3) await _addCategories(db);
+      if (from < 4) await _addImports(db);
     }, onCreate: (db, _) async {
       await db.execute('''CREATE TABLE people(
         key TEXT PRIMARY KEY, name TEXT NOT NULL, vpa TEXT, color INTEGER NOT NULL DEFAULT 0)''');
@@ -29,6 +30,7 @@ class AppDb {
       await db.execute('CREATE INDEX idx_entries_txn ON entries(txn_id)');
       await _addAccounts(db);
       await _addCategories(db);
+      await _addImports(db);
     });
     return AppDb._(db);
   }
@@ -57,6 +59,19 @@ class AppDb {
     }
   }
 
+  /// Version 4: which statement lines have been imported, so importing the same
+  /// statement again adds nothing twice.
+  static Future<void> _addImports(Database db) async {
+    await db.execute('CREATE TABLE imported(key TEXT PRIMARY KEY, txn_id INTEGER NOT NULL)');
+    await db.execute('ALTER TABLE txns ADD COLUMN narration TEXT');
+  }
+
+  Future<Map<String, int>> imported() async =>
+      {for (final r in await _db.query('imported')) r['key'] as String: r['txn_id'] as int};
+
+  /// Runs [work] in a single step: all of it is saved, or none.
+  Future<T> all<T>(Future<T> Function(Transaction tx) work) => _db.transaction(work);
+
   Future<List<Account>> accounts() async => (await _db.query('accounts', orderBy: 'archived, id')).map(Account.fromRow).toList();
 
   Future<int> saveAccount(Account a) async {
@@ -70,6 +85,7 @@ class AppDb {
   /// Deletes a transaction and the splits that came from it.
   Future<void> deleteTxn(int id) => _db.transaction((tx) async {
         await tx.delete('entries', where: 'txn_id = ?', whereArgs: [id]);
+        await tx.delete('imported', where: 'txn_id = ?', whereArgs: [id]);
         await tx.delete('txns', where: 'id = ?', whereArgs: [id]);
       });
 
@@ -92,13 +108,27 @@ class AppDb {
 
   Future<void> addEntry(Entry e) => _db.insert('entries', e.toRow()..remove('id'));
 
-  /// Replaces all split entries of one transaction in a single step.
-  Future<void> replaceSplits(int txnId, List<Entry> entries) => _db.transaction((tx) async {
-        await tx.delete('entries', where: 'txn_id = ? AND kind = ?', whereArgs: [txnId, 'split']);
+  /// Saves [t] and its new splits in a single step. False if it's gone, so no
+  /// one is left owing for a payment that no longer exists.
+  Future<bool> retag(Txn t, List<Entry> entries) => _db.transaction((tx) async {
+        if (await tx.update('txns', t.toRow()..remove('id'), where: 'id = ?', whereArgs: [t.id]) == 0) return false;
+        await tx.delete('entries', where: 'txn_id = ? AND kind = ?', whereArgs: [t.id, 'split']);
         for (final e in entries) {
           await tx.insert('entries', e.toRow()..remove('id'));
         }
+        return true;
       });
+
+  /// Adds a payment together with its splits.
+  Future<int> insertPayment(Txn t, List<Entry> Function(int id) splits) => _db.transaction((tx) => insertIn(tx, t, splits));
+
+  static Future<int> insertIn(Transaction tx, Txn t, List<Entry> Function(int id) splits) async {
+    final id = await tx.insert('txns', t.toRow()..remove('id'));
+    for (final e in splits(id)) {
+      await tx.insert('entries', e.toRow()..remove('id'));
+    }
+    return id;
+  }
 
   Future<String?> meta(String k) async {
     final r = await _db.query('meta', where: 'k = ?', whereArgs: [k]);
@@ -109,8 +139,39 @@ class AppDb {
       ? _db.delete('meta', where: 'k = ?', whereArgs: [k])
       : _db.insert('meta', {'k': k, 'v': v}, conflictAlgorithm: ConflictAlgorithm.replace);
 
+  /// Changes one value in a single step, so two open Karmify windows can't
+  /// overwrite each other. Returns what was saved.
+  Future<String?> editMeta(String k, String? Function(String? now) edit) => _db.transaction((tx) async {
+        final r = await tx.query('meta', where: 'k = ?', whereArgs: [k]);
+        final v = edit(r.isEmpty ? null : r.first['v'] as String?);
+        if (v == null) {
+          await tx.delete('meta', where: 'k = ?', whereArgs: [k]);
+        } else {
+          await tx.insert('meta', {'k': k, 'v': v}, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        return v;
+      });
+
+  /// Turns a waiting payment into a saved one in a single step, so it can't be
+  /// saved twice or lost halfway. [take] removes it from the saved waiting list,
+  /// or returns null if it's no longer there; then nothing changes. Returns the
+  /// new id and what's still waiting.
+  Future<({int id, String? waiting})?> settle(
+          ({String? left})? Function(String? now) take, Txn t, List<Entry> Function(int id) splits) =>
+      _db.transaction((tx) async {
+        final r = await tx.query('meta', where: 'k = ?', whereArgs: ['pending']);
+        final taken = take(r.isEmpty ? null : r.first['v'] as String?);
+        if (taken == null) return null;
+        if (taken.left == null) {
+          await tx.delete('meta', where: 'k = ?', whereArgs: ['pending']);
+        } else {
+          await tx.update('meta', {'v': taken.left}, where: 'k = ?', whereArgs: ['pending']);
+        }
+        return (id: await insertIn(tx, t, splits), waiting: taken.left);
+      });
+
   Future<void> wipe() => _db.transaction((tx) async {
-        for (final t in ['people', 'txns', 'entries', 'meta', 'accounts']) {
+        for (final t in ['people', 'txns', 'entries', 'meta', 'accounts', 'imported']) {
           await tx.delete(t);
         }
       });

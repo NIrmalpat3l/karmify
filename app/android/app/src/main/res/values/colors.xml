@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The same as Palette.light.bg and Palette.light.accent in theme.dart. -->
+    <color name="background">#F5F7FB</color>
+    <color name="ballpoint">#1D43C6</color>
+</resources>

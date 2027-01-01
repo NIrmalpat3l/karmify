@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The same as Palette.dark.bg in theme.dart. -->
+    <color name="background">#0F1526</color>
+</resources>

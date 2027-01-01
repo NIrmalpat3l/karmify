@@ -1,7 +1,7 @@
 name: karmify
 description: "A new Flutter project."
 publish_to: 'none'
-version: 0.5.0+7
+version: 0.9.0+2013
 
 environment:
   sdk: ^3.9.2
@@ -9,10 +9,11 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  google_fonts: ^8.1.0
   intl: ^0.20.3
   mobile_scanner: 7.5.1
   path: ^1.9.1
+  pdfium_flutter: 0.1.9
+  pdfrx_engine: 0.3.9
   sqflite: ^2.4.2
   url_launcher: ^6.3.2
 
@@ -20,6 +21,27 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
+  pdfium_dart: any
+  sqflite_common_ffi: ^2.3.7+1
 
 flutter:
   uses-material-design: true
+
+  fonts:
+    - family: AnekText
+      fonts:
+        - asset: fonts/AnekText-400.ttf
+        - asset: fonts/AnekText-500.ttf
+          weight: 500
+        - asset: fonts/AnekText-600.ttf
+          weight: 600
+        - asset: fonts/AnekText-700.ttf
+          weight: 700
+    - family: AnekTicket
+      fonts:
+        - asset: fonts/AnekTicket-600.ttf
+          weight: 600
+        - asset: fonts/AnekTicket-700.ttf
+          weight: 700
+        - asset: fonts/AnekTicket-800.ttf
+          weight: 800

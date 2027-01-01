@@ -23,8 +23,8 @@ const monthNames = [
   'December',
 ];
 
-/// "‹  December 2026  ›" with the arrows stopping at the first month that has
-/// data and at this month.
+/// The month, with arrows stopping at the first month that has data and at
+/// this month.
 class MonthSwitcher extends StatelessWidget {
   const MonthSwitcher({super.key, required this.month, required this.first, required this.onChanged});
   final DateTime month;
@@ -36,34 +36,28 @@ class MonthSwitcher extends StatelessWidget {
     final now = DateTime.now();
     final canBack = month.isAfter(DateTime(first.year, first.month));
     final canNext = month.isBefore(DateTime(now.year, now.month));
-    Widget arrow(IconData icon, String label, bool on, int step) => Opacity(
-      opacity: on ? 1 : .3,
-      child: RoundIconButton(icon: icon, label: label, onTap: on ? () => onChanged(DateTime(month.year, month.month + step)) : () {}),
-    );
-    return Row(
-      children: [
+    Widget arrow(IconData icon, String label, bool on, int step) =>
+        KIcon(icon, label, on ? () => onChanged(DateTime(month.year, month.month + step)) : null, color: on ? K.text : K.edge);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 16, 8, 8),
+      child: Row(children: [
         Expanded(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 220),
-            transitionBuilder: (c, a) => FadeTransition(opacity: a, child: c),
-            layoutBuilder: (current, previous) => Stack(alignment: Alignment.centerLeft, children: [...previous, ?current]),
-            child: Column(
-              key: ValueKey(month),
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(monthNames[month.month - 1], style: display(30)),
-                Text(
-                  '${month.year}',
-                  style: mono(13, weight: FontWeight.w400, color: K.muted),
-                ),
-              ],
+          child: Semantics(
+            header: true,
+            liveRegion: true,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text.rich(TextSpan(children: [
+                TextSpan(text: monthNames[month.month - 1], style: display(34, weight: FontWeight.w800)),
+                if (month.year != now.year) TextSpan(text: '  ${month.year}', style: display(24, weight: FontWeight.w600, color: K.muted)),
+              ])),
             ),
           ),
         ),
         arrow(Icons.chevron_left_rounded, 'Previous month', canBack, -1),
-        const SizedBox(width: 8),
         arrow(Icons.chevron_right_rounded, 'Next month', canNext, 1),
-      ],
+      ]),
     );
   }
 }
@@ -85,113 +79,82 @@ class _ActivityScreenState extends State<ActivityScreen> {
     final txns = store.txns.where((t) => t.at.year == _month.year && t.at.month == _month.month).toList();
     final first = store.txns.isEmpty ? _month : store.txns.last.at;
 
-    Widget stat(String label, Paise v, {Color color = K.text}) => Expanded(
-      child: KCard(
-        radius: 18,
-        padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label, style: body(12, color: K.muted)),
-            const SizedBox(height: 6),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(inr(v), style: mono(16, color: color)),
-            ),
-          ],
-        ),
-      ),
-    );
-
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+      padding: const EdgeInsets.only(bottom: 24),
       children: [
-        Rise(
-          child: MonthSwitcher(month: _month, first: first, onChanged: (m) => setState(() => _month = m)),
-        ),
-        const SizedBox(height: 16),
-        Rise(
-          delay: stagger(1, stepMs: 60),
-          child: SegToggle(
-            options: const ['Transactions', 'Spending'],
+        MonthSwitcher(month: _month, first: first, onChanged: (m) => setState(() => _month = m)),
+        Inset(
+          bottom: 16,
+          child: Segments(
+            options: const ['Payments', 'Spending'],
             selected: _spending ? 1 : 0,
             onChanged: (i) => setState(() => _spending = i == 1),
           ),
         ),
-        const SizedBox(height: 14),
         if (_spending)
           SpendingView(key: ValueKey(_month), month: _month)
+        else if (txns.isEmpty)
+          _Nothing(_month, store.txns.isEmpty ? 'Payments you make, add or import are listed here by day.' : 'No payments in ${monthNames[_month.month - 1]}.')
         else ...[
-          Rise(
-            delay: stagger(1, stepMs: 60),
-            child: Row(
-              children: [
-                stat('Paid out', s.spent),
-                const SizedBox(width: 8),
-                stat('Your share', s.mine),
-                const SizedBox(width: 8),
-                stat('Fronted', s.fronted, color: K.lime),
-              ],
-            ),
-          ),
-          if (txns.isEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 48),
-              child: Center(
-                child: Text('Nothing in ${monthNames[_month.month - 1]}', style: body(14, color: K.muted)),
-              ),
-            )
-          else
-            Rise(
-              key: ValueKey(_month),
-              delay: stagger(2, stepMs: 60),
-              child: TxnDayList(txns, onTap: (t) => openTxn(context, t)),
-            ),
+          if (s.spent > 0) Inset(bottom: 4, child: _PaidOut(s)),
+          TxnDayList(txns, onTap: (t) => openTxn(context, t)),
         ],
       ],
     );
   }
 }
 
-/// Full-width two-way switch.
-class SegToggle extends StatelessWidget {
-  const SegToggle({super.key, required this.options, required this.selected, required this.onChanged});
-  final List<String> options;
-  final int selected;
-  final ValueChanged<int> onChanged;
+class _Nothing extends StatelessWidget {
+  const _Nothing(this.month, this.text);
+  final DateTime month;
+  final String text;
   @override
-  Widget build(BuildContext context) => Container(
-    height: 44,
-    padding: const EdgeInsets.all(4),
-    decoration: BoxDecoration(
-      color: K.surface,
-      borderRadius: BorderRadius.circular(22),
-      border: Border.all(color: K.line),
-    ),
-    child: Row(
-      children: [
-        for (final (i, o) in options.indexed)
-          Expanded(
-            child: Semantics(
-              selected: i == selected,
-              child: Pressable(
-                onTap: () => onChanged(i),
-                semanticLabel: o,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(color: i == selected ? K.text : Colors.transparent, borderRadius: BorderRadius.circular(18)),
-                  child: Text(
-                    o,
-                    style: body(13, weight: FontWeight.w600, color: i == selected ? K.bg : K.muted),
-                  ),
-                ),
-              ),
-            ),
-          ),
+  Widget build(BuildContext context) => Inset(top: 20, child: Text(text, style: body(17, color: K.muted, height: 1.4)));
+}
+
+/// What you paid out in a month, and how much of it was really yours.
+class _PaidOut extends StatelessWidget {
+  const _PaidOut(this.s);
+  final ({Paise spent, Paise mine, Paise fronted}) s;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget part(String label, Paise v, Color c, {bool end = false}) => Column(crossAxisAlignment: end ? CrossAxisAlignment.end : CrossAxisAlignment.start, children: [
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            Container(width: 10, height: 10, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(3))),
+            const SizedBox(width: 6),
+            Flexible(child: Text(label, style: body(14, color: K.muted))),
+          ]),
+          Text(inr(v), style: figure(17)),
+        ]);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Paid out', style: body(15, color: K.muted)),
+      FittedBox(fit: BoxFit.scaleDown, child: Text(inr(s.spent), style: display(44, weight: FontWeight.w800))),
+      if (s.fronted > 0) ...[
+        const SizedBox(height: 10),
+        ExcludeSemantics(
+          child: Row(children: [
+            if (s.mine > 0) Expanded(flex: (s.mine * 1000 ~/ s.spent).clamp(30, 970), child: _bar(K.accent, left: true)),
+            if (s.mine > 0) const SizedBox(width: 2),
+            Expanded(flex: (s.fronted * 1000 ~/ s.spent).clamp(30, 1000), child: _bar(K.yellow, left: s.mine == 0, right: true)),
+          ]),
+        ),
+        const SizedBox(height: 10),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: part('Your share', s.mine, K.accent)),
+          Expanded(child: part('For others', s.fronted, K.yellow, end: true)),
+        ]),
       ],
-    ),
-  );
+    ]);
+  }
+
+  static Widget _bar(Color c, {bool left = false, bool right = false}) => Container(
+        height: 14,
+        decoration: BoxDecoration(
+          color: c,
+          borderRadius: BorderRadius.horizontal(left: Radius.circular(left ? 4 : 0), right: Radius.circular(right ? 4 : 0)),
+        ),
+      );
 }
 
 /// Where the month's money went, by category.
@@ -216,124 +179,50 @@ class _SpendingViewState extends State<SpendingView> {
     final prev = store.categorySpend(prevMonth, mine: _mine).fold<int>(0, (a, r) => a + r.amount);
     final top = rows.isEmpty ? 1 : rows.first.amount;
     final diff = total - prev;
+    final before = monthNames[prevMonth.month - 1];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Rise(
-          child: KCard(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        _mine ? 'Your spending' : 'Total paid out',
-                        style: body(13, weight: FontWeight.w600, color: K.muted),
-                      ),
-                    ),
-                    _Chip2(label: 'Your share', on: _mine, onTap: () => setState(() => _mine = true)),
-                    const SizedBox(width: 6),
-                    _Chip2(label: 'Paid out', on: !_mine, onTap: () => setState(() => _mine = false)),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                TweenAnimationBuilder<int>(
-                  tween: IntTween(begin: reduceMotion(context) ? total : 0, end: total),
-                  duration: const Duration(milliseconds: 700),
-                  curve: Curves.easeOutCubic,
-                  builder: (_, v, __) => Text(inr(v - v % 100), style: display(44)),
-                ),
-                const SizedBox(height: 4),
-                if (prev > 0 && total > 0)
-                  Row(
-                    children: [
-                      Icon(diff > 0 ? Icons.north_east_rounded : Icons.south_east_rounded, size: 14, color: diff > 0 ? K.coral : K.lime),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          diff == 0
-                              ? 'Same as ${monthNames[prevMonth.month - 1]}'
-                              : '${inr(diff)} ${diff > 0 ? 'more' : 'less'} than ${monthNames[prevMonth.month - 1]} (${inr(prev)})',
-                          style: body(12, color: K.muted),
-                        ),
-                      ),
-                    ],
-                  )
-                else
-                  Text(
-                    _mine ? 'Only your share of split payments counts.' : 'Everything you paid, including others\' shares.',
-                    style: body(12, color: K.muted),
-                  ),
-              ],
+        Inset(
+          bottom: 12,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Beside(
+              side: Segments(small: true, options: const ['My share', 'All'], selected: _mine ? 0 : 1, onChanged: (i) => setState(() => _mine = i == 0)),
+              child: Text(_mine ? 'You spent' : 'Paid out', style: body(15, color: K.muted)),
             ),
-          ),
+            FittedBox(fit: BoxFit.scaleDown, child: Text(inr(total), style: display(44, weight: FontWeight.w800))),
+            const SizedBox(height: 4),
+            Text(
+              prev > 0 && total > 0
+                  ? (diff == 0 ? 'The same as $before' : '${inr(diff)} ${diff > 0 ? 'more' : 'less'} than $before (${inr(prev)})')
+                  : _mine
+                      ? 'Only your share of split payments counts.'
+                      : 'Everything you paid, including other people\'s shares.',
+              style: body(15, color: K.muted),
+            ),
+          ]),
         ),
-        const SizedBox(height: 18),
-        if (rows.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 30),
-            child: Center(
-              child: Text('No spending in ${monthNames[m.month - 1]}', style: body(14, color: K.muted)),
-            ),
-          ),
-        for (final (i, r) in rows.indexed)
-          Rise(
-            delay: stagger(i + 1, stepMs: 40),
-            child: _CategoryRow(
-              category: r.category,
-              amount: r.amount,
-              count: r.count,
-              share: total == 0 ? 0 : r.amount / total,
-              fill: r.amount / top,
-              open: _open == r.category,
-              onTap: () => setState(() => _open = _open == r.category ? null : r.category),
-              txns: _open == r.category
-                  ? store.txns
-                        .where(
-                          (t) =>
-                              t.isPayment &&
-                              t.isDebit &&
-                              (t.category ?? SpendCategory.other) == r.category &&
-                              t.at.year == m.year &&
-                              t.at.month == m.month,
-                        )
-                        .toList()
-                  : const [],
-            ),
+        if (rows.isEmpty) Inset(top: 8, child: Text('No spending in ${monthNames[m.month - 1]}.', style: body(17, color: K.muted))),
+        for (final r in rows)
+          _CategoryRow(
+            category: r.category,
+            amount: r.amount,
+            count: r.count,
+            share: total == 0 ? 0 : r.amount / total,
+            fill: r.amount / top,
+            open: _open == r.category,
+            onTap: () => setState(() => _open = _open == r.category ? null : r.category),
+            txns: _open != r.category
+                ? const []
+                : [
+                    for (final t in store.txns)
+                      if (t.isPayment && t.isDebit && (t.category ?? SpendCategory.other) == r.category && t.at.year == m.year && t.at.month == m.month) t,
+                  ],
           ),
       ],
     );
   }
-}
-
-class _Chip2 extends StatelessWidget {
-  const _Chip2({required this.label, required this.on, required this.onTap});
-  final String label;
-  final bool on;
-  final VoidCallback onTap;
-  @override
-  Widget build(BuildContext context) => Pressable(
-    onTap: onTap,
-    semanticLabel: label,
-    child: AnimatedContainer(
-      duration: const Duration(milliseconds: 180),
-      height: 30,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: on ? K.chip : Colors.transparent,
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: on ? K.line2 : Colors.transparent),
-      ),
-      child: Text(
-        label,
-        style: body(12, weight: FontWeight.w600, color: on ? K.text : K.faint),
-      ),
-    ),
-  );
 }
 
 class _CategoryRow extends StatelessWidget {
@@ -356,97 +245,49 @@ class _CategoryRow extends StatelessWidget {
   final List<Txn> txns;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Pressable(
-        onTap: onTap,
-        semanticLabel: '${category.label}, ${inr(amount)}, ${(share * 100).round()} percent',
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Row(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: K.surface,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: K.line),
-                ),
-                child: Icon(categoryIcon(category), size: 19, color: K.text),
+  Widget build(BuildContext context) {
+    final percent = '${(share * 100).toStringAsFixed(share < .1 ? 1 : 0)}%';
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Semantics(
+        expanded: open,
+        child: MarginRow(
+          onTap: onTap,
+          minHeight: 72,
+          semanticLabel: '${category.label}, ${inr(amount)}, $percent, $count ${count == 1 ? 'payment' : 'payments'}',
+          margin: Icon(categoryIcon(category), size: 22, color: K.muted),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Expanded(child: Text(category.label, style: body(17, weight: FontWeight.w600))),
+              Text(inr(amount), style: figure(17)),
+            ]),
+            const SizedBox(height: 6),
+            // Scaled to the biggest category.
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FractionallySizedBox(
+                widthFactor: fill.clamp(.02, 1),
+                child: Container(height: 8, decoration: BoxDecoration(color: K.accent, borderRadius: const BorderRadius.horizontal(right: Radius.circular(4)))),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(category.label, style: body(15, weight: FontWeight.w600)),
-                        ),
-                        Text(inr(amount), style: mono(14)),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    // Thin bar, scaled to the biggest category.
-                    LayoutBuilder(
-                      builder: (_, c) => Stack(
-                        children: [
-                          Container(
-                            height: 6,
-                            decoration: BoxDecoration(color: K.chip, borderRadius: BorderRadius.circular(3)),
-                          ),
-                          TweenAnimationBuilder<double>(
-                            tween: Tween(begin: reduceMotion(context) ? fill : 0, end: fill),
-                            duration: const Duration(milliseconds: 700),
-                            curve: Curves.easeOutCubic,
-                            builder: (_, v, __) => Container(
-                              width: (c.maxWidth * v).clamp(6, c.maxWidth),
-                              height: 6,
-                              decoration: BoxDecoration(color: K.lime, borderRadius: BorderRadius.circular(3)),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text('$count ${count == 1 ? 'payment' : 'payments'}', style: body(12, color: K.muted)),
-                        ),
-                        Text(
-                          '${(share * 100).toStringAsFixed(share < .1 ? 1 : 0)}%',
-                          style: mono(12, weight: FontWeight.w400, color: K.muted),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
+            ),
+            const SizedBox(height: 4),
+            Row(children: [
+              Expanded(child: Text('$count ${count == 1 ? 'payment' : 'payments'}', style: body(14, color: K.faint))),
+              Text(percent, style: figure(14, weight: FontWeight.w400, color: K.faint)),
               AnimatedRotation(
-                turns: open ? .25 : 0,
-                duration: const Duration(milliseconds: 200),
-                child: const Icon(Icons.chevron_right_rounded, size: 18, color: K.faint),
+                turns: open ? .5 : 0,
+                duration: reduceMotion(context) ? Duration.zero : M.change,
+                child: Icon(Icons.expand_more_rounded, size: 20, color: K.faint),
               ),
-            ],
-          ),
+            ]),
+          ]),
         ),
       ),
       AnimatedSize(
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeOutCubic,
+        duration: reduceMotion(context) ? Duration.zero : M.change,
+        curve: M.out,
         alignment: Alignment.topCenter,
-        child: txns.isEmpty
-            ? const SizedBox(width: double.infinity)
-            : Padding(
-                padding: const EdgeInsets.only(left: 54, bottom: 8),
-                child: TxnDayList(txns, onTap: (t) => openTxn(context, t)),
-              ),
+        child: txns.isEmpty ? const SizedBox(width: double.infinity) : ColoredBox(color: K.surface, child: TxnDayList(txns, onTap: (t) => openTxn(context, t))),
       ),
-    ],
-  );
+    ]);
+  }
 }

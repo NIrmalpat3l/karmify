@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A coupon with one stub torn off. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.88" android:scaleY="0.88" android:translateY="-1">
+        <path android:fillColor="#FFD83D" android:pathData="M35,27H73A5,5 0,0 1,78 32V54A3,3 0,0 0,75 57H33A3,3 0,0 0,30 54V32A5,5 0,0 1,35 27Z"/>
+        <path android:fillColor="#16203A" android:pathData="M59.11 32H48.69L48.87 35.51H59.31ZM57.83 51.89 56.42 48.98Q55.89 47.87 55.39 47.07Q54.9 46.27 54.31 45.61Q53.73 44.94 52.91 44.3L52.71 43.33L48.77 42.19V45.97L50.17 46.29L52.51 52H57.83ZM52.04 34.93Q52.49 35.58 52.67 36.34Q52.85 37.1 52.85 38.17V39.64Q52.85 40.94 52.34 41.56Q51.83 42.19 50.27 42.19H48.77L51.07 46.07L52.04 46.02Q54.87 45.88 56.26 44.41Q57.65 42.94 57.65 39.98V38.84Q57.65 37.59 57.47 36.62Q57.28 35.66 56.76 34.93ZM59.11 37.04H48.69L48.87 40.4H59.31Z"/>
+        <group android:pivotX="30" android:pivotY="61" android:rotation="8">
+            <path android:fillColor="#FFD83D" android:pathData="M33,61H75A3,3 0,0 0,78 64V74A5,5 0,0 1,73 79H35A5,5 0,0 1,30 74V64A3,3 0,0 0,33 61Z"/>
+        </group>
+    </group>
+</vector>

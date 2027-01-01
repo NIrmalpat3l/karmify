@@ -1,17 +1,20 @@
 import 'package:flutter/services.dart';
 
 import '../core/receipt_parser.dart';
+import 'statement_files.dart';
 
-/// Receipts shared to Karmify from another app's Share button.
+/// Receipts and statements shared to Karmify from another app's Share button.
 class ShareInbox {
   static const _ch = MethodChannel('karmify/share');
 
   /// [onReading] fires when a picture starts being read, [onReceipt] with the
-  /// lines found in it (none if it couldn't be read).
-  static void listen({required void Function() onReading, required void Function(List<ReceiptLine>) onReceipt}) {
+  /// lines found in it (none if it couldn't be read), and [onStatement] with a
+  /// shared PDF.
+  static void listen({required void Function() onReading, required void Function(List<ReceiptLine>) onReceipt, required void Function(StatementFile) onStatement}) {
     _ch.setMethodCallHandler((call) async {
       if (call.method == 'reading') onReading();
       if (call.method == 'shared') onReceipt(_lines(call.arguments as Map));
+      if (call.method == 'statement') onStatement(StatementFile.of(call.arguments)!);
     });
     // Anything shared while the app was still starting is delivered now.
     _ch.invokeMethod<void>('ready').ignore();

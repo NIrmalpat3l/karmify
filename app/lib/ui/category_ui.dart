@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../core/categories.dart';
 import 'theme.dart';
@@ -22,10 +21,13 @@ IconData categoryIcon(SpendCategory c) => switch (c) {
 
 /// A swipeable row of categories. [auto] marks the one Karmify guessed.
 class CategoryPicker extends StatefulWidget {
-  const CategoryPicker({super.key, required this.selected, required this.auto, required this.onChanged});
+  const CategoryPicker({super.key, required this.selected, required this.auto, required this.onChanged, this.inset = 20});
   final SpendCategory selected;
   final bool auto;
   final ValueChanged<SpendCategory> onChanged;
+
+  /// The space at the sides of the screen, which the row scrolls through.
+  final double inset;
 
   @override
   State<CategoryPicker> createState() => _CategoryPickerState();
@@ -46,58 +48,45 @@ class _CategoryPickerState extends State<CategoryPicker> {
     _reveal();
   }
 
+  SpendCategory? get _chosen => widget.auto && widget.selected == SpendCategory.other ? null : widget.selected;
+
   /// Keep the chosen category in view when a guess changes it.
   void _reveal() => WidgetsBinding.instance.addPostFrameCallback((_) {
-        final c = _keys[widget.selected]?.currentContext;
-        if (c != null) Scrollable.ensureVisible(c, alignment: .3, duration: const Duration(milliseconds: 300), curve: Curves.easeOutCubic);
+        final c = _keys[_chosen]?.currentContext;
+        if (c != null) showInRow(c, alignment: .3);
       });
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 44,
-        child: ListView(
+  Widget build(BuildContext context) {
+    // "Other" isn't a guess. It's what a payment gets when nothing matches.
+    final chosen = _chosen;
+    return SizedBox(
+        height: grown(context, 48),
+        // Not a lazy list: the chosen one has to exist to be scrolled to.
+        child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          clipBehavior: Clip.none,
-          children: [
+          clipBehavior: widget.inset == 0 ? Clip.none : Clip.hardEdge,
+          padding: EdgeInsets.symmetric(horizontal: widget.inset),
+          child: Row(children: [
             for (final c in SpendCategory.values)
               Padding(
                 key: _keys[c],
-                padding: const EdgeInsets.only(right: 6),
-                child: Semantics(
-                  selected: c == widget.selected,
-                  child: Pressable(
-                    semanticLabel: c.label,
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      widget.onChanged(c);
-                    },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      height: 44,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      decoration: BoxDecoration(
-                        color: c == widget.selected ? K.text : K.surface,
-                        borderRadius: BorderRadius.circular(22),
-                        border: Border.all(color: c == widget.selected ? K.text : K.line2),
-                      ),
-                      child: Row(mainAxisSize: MainAxisSize.min, children: [
-                        Icon(categoryIcon(c), size: 17, color: c == widget.selected ? K.bg : K.muted),
-                        const SizedBox(width: 6),
-                        Text(c.label, style: body(13, weight: FontWeight.w600, color: c == widget.selected ? K.bg : K.text)),
-                        if (c == widget.selected && widget.auto) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(color: K.bg, borderRadius: BorderRadius.circular(6)),
-                            child: Text('auto', style: body(10, weight: FontWeight.w700, color: K.lime)),
-                          ),
-                        ],
-                      ]),
-                    ),
-                  ),
+                padding: const EdgeInsets.only(right: 8),
+                child: KChip(
+                  c.label,
+                  icon: categoryIcon(c),
+                  selected: c == chosen,
+                  onTap: () => widget.onChanged(c),
+                  trailing: c != chosen || !widget.auto
+                      ? null
+                      : Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: Text('guessed', style: body(14, color: K.onAccent.withValues(alpha: .85))),
+                        ),
                 ),
               ),
-          ],
+          ]),
         ),
       );
+  }
 }

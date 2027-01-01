@@ -60,7 +60,8 @@ const _mcc = <(int, int, SpendCategory)>[
 
 SpendCategory? categoryFromMcc(String? code) {
   final c = int.tryParse(code ?? '');
-  if (c == null || c == 0) return null;
+  // 7407 is NPCI's code for any small shop, so it says nothing about the kind.
+  if (c == null || c == 0 || c == 7407) return null;
   if (c == 7997) return SpendCategory.personal;
   for (final (lo, hi, cat) in _mcc) {
     if (c >= lo && c <= hi) return cat;

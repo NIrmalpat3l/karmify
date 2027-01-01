@@ -24,7 +24,8 @@ android {
         applicationId = "app.karmify.karmify"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        // Android 8: what the phone's AI model needs.
+        minSdk = maxOf(26, flutter.minSdkVersion)
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -54,4 +55,9 @@ dependencies {
     // Draws the QR handed to a UPI app, and shares it safely.
     implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.core:core:1.13.1")
+    // Gemini Nano, the AI model on newer phones. Suggests who a payment was for
+    // without sending it anywhere.
+    implementation("com.google.mlkit:genai-prompt:1.0.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    testImplementation("junit:junit:4.13.2")
 }
